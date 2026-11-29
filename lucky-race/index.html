@@ -52,6 +52,15 @@ button{font:inherit;color:inherit}
 .board .row em{font:600 10.5px var(--f-body);font-style:normal;color:var(--ink-dim);flex:none}
 .board .row.lead{border-color:var(--gold);background:rgba(44,32,6,.86)}
 .board .row.lead b,.board .row.done em{color:var(--gold)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.music-field{margin-top:18px}
+.music-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px;min-width:0}
+.btn.small{padding:8px 13px;font-size:13.5px;border-radius:10px}
+label.btn{display:inline-flex;align-items:center}
+.track-name{font-weight:700;color:var(--gold);font-size:14px;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input[type=number]{width:84px;background:rgba(4,7,22,.62);border:1px solid var(--line);border-radius:10px;color:var(--ink);padding:8px 10px;font:600 15px var(--f-num)}
+.off-lbl{font-size:13px;color:var(--ink-dim);font-weight:700}
+.music-field .err{min-height:0;margin:4px 0 0}
 .chap{font:700 12px/1 var(--f-num);letter-spacing:.2em;color:var(--gold);margin-top:8px;text-shadow:0 1px 4px rgba(0,0,0,.8);white-space:nowrap}
 .story{display:grid;gap:7px;width:fit-content;max-width:100%;margin:16px auto 0;text-align:left}
 .story div{display:flex;gap:10px;align-items:center;font-size:14.5px;line-height:1.45;min-width:0}
@@ -227,6 +236,21 @@ td.num{font-family:var(--f-num);text-align:right;font-variant-numeric:tabular-nu
           <label class="tog"><input type="checkbox" id="fSound"> 효과음</label>
           <label class="tog"><input type="checkbox" id="fMusic"> 배경음악</label>
         </div>
+        <div class="field music-field">
+          <span class="lbl">배경음악</span>
+          <div class="music-row">
+            <label class="btn ghost small" for="fTrack">음원 파일 선택</label>
+            <input type="file" id="fTrack" accept="audio/*,.mp3,.m4a,.wav,.ogg" class="sr-only">
+            <span class="track-name" id="trackName">기본 음악 (자체 제작 록 비트)</span>
+          </div>
+          <div class="music-row" id="offsetWrap" hidden>
+            <label class="off-lbl" for="fOffset">시작 위치</label><input type="number" id="fOffset" min="0" max="900" step="1" inputmode="numeric"><span class="off-lbl">초부터</span>
+            <button class="btn ghost small" id="btnTrackPlay" type="button">미리 듣기</button>
+            <button class="btn ghost small" id="btnTrackClear" type="button">기본 음악으로</button>
+          </div>
+          <p class="hint">갖고 계신 음원 파일(MP3, M4A 등)을 고르면 카운트다운과 함께 재생됩니다. 고른 파일은 이 PC 브라우저에만 저장되고 다른 곳으로 보내지 않습니다.</p>
+          <p class="err" id="trackMsg" role="status"></p>
+        </div>
       </div>
       <div class="preview">
         <div class="pv-head"><h2>출전 명단</h2><span class="pv-sum" id="pvSum"></span></div>
@@ -357,11 +381,11 @@ function racerColor(i) {
   };
 }
 
-/* ---------- sound (all synthesized, no files) ---------- */
+/* ---------- sound: synthesized effects and music, plus an optional user audio file ---------- */
 const Sound = (() => {
   let ac = null, master = null, sfxBus = null, musicBus = null, noiseBuf = null;
   let enabled = true, music = true, crowd = null, seqTimer = null, step = 0, nextT = 0;
-  const BPM = 132, SPB = 60 / BPM / 4;
+  const BPM = 140, SPB = 60 / BPM / 4;
   const now = () => ac.currentTime;
   function init() {
     if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
@@ -457,31 +481,70 @@ const Sound = (() => {
     if (rotor) rotor.g.gain.setTargetAtTime(Math.max(0.0001, v), now(), 0.5);
   }
   function crowdStop() { if (!crowd) return; crowdLevel(0.0001, 0.6); const c = crowd; crowd = null; setTimeout(() => { try { c.s.stop(); } catch (e) {} }, 1500); }
+  /* music: an original driving rock loop (Em C G D), or the viewer's own audio file */
   const midi = (m) => 440 * Math.pow(2, (m - 69) / 12);
-  const BASS = [45, 0, 45, 0, 57, 0, 45, 0, 45, 0, 45, 52, 0, 55, 57, 0];
-  const SHIFT = [0, 0, -4, -2];
-  const CHORDS = [[69, 72, 76], [69, 72, 76], [65, 69, 72], [67, 71, 74]];
+  const ROOTS = [40, 36, 43, 38];
+  const CH = [[64, 67, 71], [60, 64, 67], [67, 71, 74], [62, 66, 69]];
+  let intensity = 1, dist = null, trackBuf = null, trackSrc = null, trackGain = null;
+  function distortion() {
+    if (dist) return dist;
+    dist = ac.createWaveShaper(); const n = 1024, curve = new Float32Array(n), k = 12;
+    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; curve[i] = ((1 + k) * x) / (1 + k * Math.abs(x)); }
+    dist.curve = curve;
+    const lp = ac.createBiquadFilter(), g = ac.createGain(); lp.type = 'lowpass'; lp.frequency.value = 2600; g.gain.value = 0.3;
+    dist.connect(lp); lp.connect(g); g.connect(musicBus); return dist;
+  }
+  function power(t, root, dur, vol) {
+    const d = distortion(), t0 = now() + t;
+    [0, 7, 12].forEach((iv) => {
+      const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sawtooth'; o.frequency.value = midi(root + 24 + iv);
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(g); g.connect(d); o.start(t0); o.stop(t0 + dur + 0.05);
+    });
+  }
   function schedule() {
     if (!ac) return;
     while (nextT < now() + 0.12) {
-      const s = step % 16, bar = Math.floor(step / 16) % 4, t = Math.max(0, nextT - now());
-      if (s % 4 === 0) tone({ f: 150, f2: 45, dur: 0.18, vol: 0.55, t, bus: musicBus });
-      if (s % 4 === 2) noise({ t, dur: 0.05, vol: 0.12, type: 'highpass', f: 7000, bus: musicBus });
-      if (s === 4 || s === 12) noise({ t, dur: 0.14, vol: 0.2, type: 'bandpass', f: 1800, q: 0.7, bus: musicBus });
-      const n = BASS[s];
-      if (n) tone({ type: 'sawtooth', f: midi(n + SHIFT[bar]), dur: SPB * 1.6, vol: 0.085, t, bus: musicBus });
-      if (s % 8 === 0) CHORDS[bar].forEach((m) => tone({ type: 'triangle', f: midi(m), dur: SPB * 3, vol: 0.025, t, bus: musicBus }));
+      const s = step % 16, bar = Math.floor(step / 16) % 4, t = Math.max(0, nextT - now()), B = musicBus, I = intensity;
+      if (s === 0 || s === 8 || (I >= 1 && (s === 6 || s === 11))) tone({ f: 160, f2: 42, dur: 0.2, vol: 0.6, t, bus: B });
+      if (I >= 1 && (s === 4 || s === 12)) { noise({ t, dur: 0.16, vol: 0.32, type: 'bandpass', f: 1900, q: 0.6, bus: B }); tone({ f: 220, f2: 140, dur: 0.08, vol: 0.12, t, bus: B }); }
+      if (s % 2 === 0 || I >= 2) noise({ t, dur: s === 14 ? 0.16 : 0.04, vol: s % 4 === 2 ? 0.13 : 0.08, type: 'highpass', f: 7500, bus: B });
+      if (I >= 1 && s % 2 === 0) tone({ type: 'sawtooth', f: midi(ROOTS[bar] + (s === 14 ? 12 : 0)), dur: SPB * 1.7, vol: 0.11, t, bus: B });
+      if (I >= 1 && (s === 0 || s === 3 || s === 6 || s === 10)) power(t, ROOTS[bar], s === 10 ? SPB * 5 : SPB * 2.4, 0.09);
+      if (I === 0 && s % 4 === 0) tone({ type: 'triangle', f: midi(ROOTS[bar] + 24), dur: SPB * 3, vol: 0.05, t, bus: B });
+      if (I >= 2) { const n = CH[bar][s % 3] + 12 + (s % 6 === 5 ? 12 : 0); tone({ type: 'square', f: midi(n), dur: SPB * 0.9, vol: 0.035, t, bus: B }); }
       nextT += SPB; step++;
     }
+  }
+  function trackStart(offset) {
+    trackStop(0.05); if (!ac || !trackBuf) return false;
+    trackGain = ac.createGain(); trackGain.gain.value = 0.0001; trackGain.connect(master);
+    const s = ac.createBufferSource(); s.buffer = trackBuf; s.connect(trackGain);
+    s.start(now() + 0.03, clamp(offset || 0, 0, Math.max(0, trackBuf.duration - 1)));
+    trackGain.gain.setTargetAtTime(music ? 0.85 : 0.0001, now(), 0.25); trackSrc = s; return true;
+  }
+  function trackStop(fade) {
+    if (!trackSrc) return;
+    const s = trackSrc, g = trackGain, f = Math.max(0.05, fade || 0); trackSrc = null; trackGain = null;
+    g.gain.cancelScheduledValues(now()); g.gain.setTargetAtTime(0.0001, now(), f / 4);
+    setTimeout(() => { try { s.stop(); s.disconnect(); g.disconnect(); } catch (e) {} }, f * 1000 + 300);
   }
   function safe(fn) { return (...a) => { if (ac && enabled) { try { fn(...a); } catch (e) {} } }; }
   const sfx = {}; Object.keys(fx).forEach((k) => { sfx[k] = safe(fx[k]); });
   return {
     init, sfx, crowdStart, crowdLevel, crowdStop, rainLevel, rotorLevel,
-    musicStart() { if (!ac || seqTimer) return; step = 0; nextT = now() + 0.05; seqTimer = setInterval(schedule, 25); },
-    musicStop() { if (seqTimer) { clearInterval(seqTimer); seqTimer = null; } },
+    setIntensity(n) { intensity = n; },
+    loadTrack(ab) { init(); if (!ac) return Promise.reject(new Error('no audio')); return new Promise((res, rej) => ac.decodeAudioData(ab, (b) => { trackBuf = b; res(b.duration); }, rej)); },
+    clearTrack() { trackStop(0.2); trackBuf = null; },
+    hasTrack() { return !!trackBuf; },
+    musicStart(opts) {
+      if (!ac) return;
+      if (trackBuf) { if (seqTimer) { clearInterval(seqTimer); seqTimer = null; } trackStart(opts && opts.offset); return; }
+      if (seqTimer) return; step = 0; nextT = now() + 0.05; intensity = 0; seqTimer = setInterval(schedule, 25);
+    },
+    musicStop(fade) { if (seqTimer) { clearInterval(seqTimer); seqTimer = null; } trackStop(fade || 0.1); },
     setEnabled(v) { enabled = !!v; if (master) master.gain.setTargetAtTime(enabled ? 0.9 : 0, now(), 0.05); },
-    setMusic(v) { music = !!v; if (musicBus) musicBus.gain.setTargetAtTime(music ? 0.2 : 0, now(), 0.1); },
+    setMusic(v) { music = !!v; if (musicBus) musicBus.gain.setTargetAtTime(music ? 0.2 : 0, now(), 0.1); if (trackGain) trackGain.gain.setTargetAtTime(music ? 0.85 : 0.0001, now(), 0.1); },
     get enabled() { return enabled; },
   };
 })();
@@ -512,16 +575,18 @@ const GROUND = 250;       // valley floor level (world y, down is positive)
 const BOTTOM = GROUND + 2200;
 
 const STAGES = [
-  { key: 'hurdle', no: 'STAGE 1', short: '허들', title: '장애물 달리기', sub: '허들을 넘어 힘차게 출발합니다', share: 0.10, mode: 'run', color: '#ffffff', icon: 'flag', ev: { trip: 3, bonus: 1 } },
-  { key: 'mine', no: 'STAGE 2', short: '지뢰밭', title: '지뢰밭', sub: '한 발 한 발 조심하세요', share: 0.11, mode: 'run', color: '#ff7a4a', icon: 'mine', ev: { mine: 6, bonus: 1 } },
-  { key: 'climb', no: 'STAGE 3', short: '등산', title: '바위산 등반', sub: '가파른 바위산, 낙석과 번개 주의', share: 0.14, mode: 'climb', color: '#bfeedd', icon: 'climb', ev: { rock: 4, lightning: 3, bonus: 1 } },
-  { key: 'rappel', no: 'STAGE 4', short: '레펠', title: '절벽 레펠', sub: '로프 하나에 몸을 맡기고 하강합니다', share: 0.10, mode: 'rappel', color: '#ffd27a', icon: 'rope', ev: { snap: 5 } },
-  { key: 'heli', no: 'STAGE 5', short: '헬기', title: '헬기 탑승', sub: '협곡을 건너는 헬기, 미사일 경보', share: 0.11, mode: 'heli', color: '#8fe9ff', icon: 'heli', ev: { missile: 5 } },
-  { key: 'chute', no: 'STAGE 6', short: '낙하산', title: '낙하산 강하', sub: '헬기에서 뛰어내립니다', share: 0.09, mode: 'chute', color: '#b28dff', icon: 'chute', ev: { missile: 3 } },
-  { key: 'tank', no: 'STAGE 7', short: '포격지대', title: '탱크 포격 지대', sub: '포탄이 쏟아집니다. 엎드려!', share: 0.13, mode: 'run', color: '#9fd36a', icon: 'tank', ev: { shell: 6, mine: 2, bonus: 1 } },
-  { key: 'bridge', no: 'STAGE 8', short: 'TNT다리', title: 'TNT 흔들다리', sub: '다이너마이트가 깔린 다리를 건넙니다', share: 0.08, mode: 'run', color: '#ff3d6e', icon: 'tnt', ev: { tnt: 6 } },
+  { key: 'hurdle', no: 'STAGE 1', short: '허들', title: '장애물 달리기', sub: '허들을 넘어 힘차게 출발합니다', share: 0.09, mode: 'run', color: '#ffffff', icon: 'flag', ev: { trip: 3, bonus: 1 } },
+  { key: 'mine', no: 'STAGE 2', short: '지뢰밭', title: '지뢰밭', sub: '한 발 한 발 조심하세요', share: 0.10, mode: 'run', color: '#ff7a4a', icon: 'mine', ev: { mine: 6, lightning: 1, bonus: 1 } },
+  { key: 'mud', no: 'STAGE 3', short: '진흙탕', title: '폭풍우 진흙탕', sub: '비가 쏟아집니다. 진흙에 빠지면 끝장', share: 0.08, mode: 'mud', color: '#c8955a', icon: 'mud', ev: { mudslip: 4, stuck: 3, lightning: 2, bonus: 1 } },
+  { key: 'climb', no: 'STAGE 4', short: '등산', title: '바위산 등반', sub: '가파른 바위산, 낙석과 번개 주의', share: 0.13, mode: 'climb', color: '#bfeedd', icon: 'climb', ev: { rock: 4, lightning: 3, bonus: 1 } },
+  { key: 'rappel', no: 'STAGE 5', short: '레펠', title: '절벽 레펠', sub: '로프 하나에 몸을 맡기고 하강합니다', share: 0.09, mode: 'rappel', color: '#ffd27a', icon: 'rope', ev: { snap: 5 } },
+  { key: 'heli', no: 'STAGE 6', short: '헬기', title: '헬기 탑승', sub: '협곡을 건너는 헬기, 미사일 경보', share: 0.10, mode: 'heli', color: '#8fe9ff', icon: 'heli', ev: { missile: 5 } },
+  { key: 'chute', no: 'STAGE 7', short: '낙하산', title: '낙하산 강하', sub: '헬기에서 뛰어내립니다', share: 0.08, mode: 'chute', color: '#b28dff', icon: 'chute', ev: { missile: 3 } },
+  { key: 'tank', no: 'STAGE 8', short: '포격지대', title: '탱크 포격 지대', sub: '포탄이 쏟아집니다. 엎드려!', share: 0.12, mode: 'run', color: '#9fd36a', icon: 'tank', ev: { shell: 6, mine: 2, lightning: 1, bonus: 1 } },
+  { key: 'bridge', no: 'STAGE 9', short: 'TNT다리', title: 'TNT 흔들다리', sub: '다이너마이트가 깔린 다리를 건넙니다', share: 0.07, mode: 'run', color: '#ff3d6e', icon: 'tnt', ev: { tnt: 6, lightning: 1 } },
   { key: 'final', no: 'FINAL', short: '결승', title: '결승 직선', sub: '경기장으로! 이제 누구도 막을 수 없습니다', share: 0.14, mode: 'run', color: '#ffc83d', icon: 'run', ev: {} },
 ];
+const SI = {}; STAGES.forEach((st, i) => { SI[st.key] = i; });
 const STAGE_A = [];
 const SEG = [];
 const HURDLES = [], TANKS = [], CRATES = [], TERRAIN = [];
@@ -532,6 +597,7 @@ function buildCourse() {
   const defs = [
     (u, x0, y0) => [x0 + 1500 * u, y0],
     (u, x0, y0) => [x0 + 1400 * u, y0],
+    (u, x0, y0) => [x0 + 720 * u, y0 + Math.sin(Math.PI * u) * 26],
     (u, x0, y0) => [x0 + 1100 * u, y0 - 750 * smooth(u) + Math.sin(u * Math.PI * 5) * 18 * Math.sin(Math.PI * u)],
     (u, x0, y0) => { if (u < 0.15) return [x0 + 180 * (u / 0.15), y0]; const v = (u - 0.15) / 0.85; return [x0 + 180 + 30 * smooth(v / 0.06), y0 + (GROUND - y0) * v]; },
     (u, x0, y0) => [x0 + 1800 * u, y0 - 700 * smooth(Math.min(1, u * 3)) + (u > 0.33 ? Math.sin((u - 0.33) * 12) * 24 : 0)],
@@ -544,28 +610,28 @@ function buildCourse() {
   let x = 0, y = 0, a = 0;
   defs.forEach((f, i) => { const [x1, y1] = f(1, x, y); SEG.push({ f, x0: x, y0: y, x1, y1 }); STAGE_A.push(a); a += STAGES[i].share; x = x1; y = y1; });
   STAGE_A.push(1);
-  WALL_X = SEG[3].x0 + 180; SUMMIT_Y = SEG[3].y0; FINISH_X = SEG[8].x1;
-  CANYON_L = SEG[4].x0 + 330; CANYON_R = SEG[4].x0 + 1560;
-  CHASM_L = SEG[7].x0 + 40; CHASM_R = SEG[7].x1 - 40;
+  WALL_X = SEG[SI.rappel].x0 + 180; SUMMIT_Y = SEG[SI.rappel].y0; FINISH_X = SEG[SI.final].x1;
+  CANYON_L = SEG[SI.heli].x0 + 330; CANYON_R = SEG[SI.heli].x0 + 1560;
+  CHASM_L = SEG[SI.bridge].x0 + 40; CHASM_R = SEG[SI.bridge].x1 - 40;
   const rnd = mulberry32(4242);
   HURDLES.length = 0; for (let hx = 260; hx < 1400; hx += 225) HURDLES.push(hx);
-  TANKS.length = 0; [260, 820, 1380].forEach((dx) => TANKS.push({ x: SEG[6].x0 + dx, y: GROUND - 92, flash: 0, recoil: 0 }));
-  CRATES.length = 0; [0.18, 0.38, 0.58, 0.78].forEach((u) => { const p = SEG[7].f(u, SEG[7].x0, SEG[7].y0); CRATES.push({ x: p[0], y: p[1], alive: true }); });
+  TANKS.length = 0; [260, 820, 1380].forEach((dx) => TANKS.push({ x: SEG[SI.tank].x0 + dx, y: GROUND - 92, flash: 0, recoil: 0 }));
+  CRATES.length = 0; [0.18, 0.38, 0.58, 0.78].forEach((u) => { const p = SEG[SI.bridge].f(u, SEG[SI.bridge].x0, SEG[SI.bridge].y0); CRATES.push({ x: p[0], y: p[1], alive: true }); });
   for (const k of Object.keys(DECOR)) DECOR[k].length = 0;
-  for (let i = 0; i < 30; i++) DECOR.mines.push({ x: 1560 + rnd() * 1300, dz: rnd() * 2 - 1, ph: rnd() * TAU });
-  for (let i = 0; i < 22; i++) { const u = rnd(); const p = SEG[2].f(u, SEG[2].x0, SEG[2].y0); DECOR.trees.push({ x: p[0] + rnd() * 40 - 20, y: p[1] - 14, s: 0.8 + rnd() * 0.6, snow: u > 0.75 }); }
-  for (let i = 0; i < 16; i++) { const xx = CANYON_R + rnd() * (SEG[6].x0 - CANYON_R); DECOR.trees.push({ x: xx, y: GROUND - 12, s: 0.9 + rnd() * 0.7, snow: false }); }
+  for (let i = 0; i < 30; i++) DECOR.mines.push({ x: SEG[SI.mine].x0 + 60 + rnd() * (SEG[SI.mine].x1 - SEG[SI.mine].x0 - 120), dz: rnd() * 2 - 1, ph: rnd() * TAU });
+  for (let i = 0; i < 22; i++) { const u = rnd(); const p = SEG[SI.climb].f(u, SEG[SI.climb].x0, SEG[SI.climb].y0); DECOR.trees.push({ x: p[0] + rnd() * 40 - 20, y: p[1] - 14, s: 0.8 + rnd() * 0.6, snow: u > 0.75 }); }
+  for (let i = 0; i < 16; i++) { const xx = CANYON_R + rnd() * (SEG[SI.tank].x0 - CANYON_R); DECOR.trees.push({ x: xx, y: GROUND - 12, s: 0.9 + rnd() * 0.7, snow: false }); }
   for (let i = 0; i < 6; i++) DECOR.trees.push({ x: WALL_X + 120 + rnd() * (CANYON_L - WALL_X - 160), y: GROUND - 12, s: 0.8 + rnd() * 0.5, snow: false });
-  for (let i = 0; i < 9; i++) DECOR.bags.push({ x: SEG[6].x0 + 100 + rnd() * 1400, front: rnd() < 0.5 });
-  for (let i = 0; i < 10; i++) DECOR.craters.push({ x: SEG[6].x0 + rnd() * 1600, dz: rnd() * 2 - 1, r: 18 + rnd() * 22 });
-  for (let i = 0; i < 4; i++) DECOR.wires.push({ x: SEG[6].x0 + 200 + i * 380 + rnd() * 100 });
-  for (let i = 0; i < 10; i++) { const u = rnd(); const p = SEG[2].f(u, SEG[2].x0, SEG[2].y0); DECOR.rocks.push({ x: p[0], y: p[1] + 6, r: 8 + rnd() * 14 }); }
+  for (let i = 0; i < 9; i++) DECOR.bags.push({ x: SEG[SI.tank].x0 + 100 + rnd() * 1400, front: rnd() < 0.5 });
+  for (let i = 0; i < 10; i++) DECOR.craters.push({ x: SEG[SI.tank].x0 + rnd() * 1600, dz: rnd() * 2 - 1, r: 18 + rnd() * 22 });
+  for (let i = 0; i < 4; i++) DECOR.wires.push({ x: SEG[SI.tank].x0 + 200 + i * 380 + rnd() * 100 });
+  for (let i = 0; i < 10; i++) { const u = rnd(); const p = SEG[SI.climb].f(u, SEG[SI.climb].x0, SEG[SI.climb].y0); DECOR.rocks.push({ x: p[0], y: p[1] + 6, r: 8 + rnd() * 14 }); }
   buildTerrain();
 }
 
 function stageOf(a) { for (let i = STAGES.length - 1; i >= 0; i--) if (a >= STAGE_A[i]) return i; return 0; }
 function pathAt(a) {
-  if (a >= 1) { const s = SEG[8]; return { x: s.x1 + ((a - 1) / STAGES[8].share) * 1300, y: s.y1, i: 8, u: 1 }; }
+  if (a >= 1) { const s = SEG[SI.final]; return { x: s.x1 + ((a - 1) / STAGES[SI.final].share) * 1300, y: s.y1, i: SI.final, u: 1 }; }
   const i = stageOf(Math.max(0, a)), u = clamp((Math.max(0, a) - STAGE_A[i]) / STAGES[i].share, 0, 1), s = SEG[i];
   const p = s.f(u, s.x0, s.y0);
   return { x: p[0], y: p[1], i, u };
@@ -584,12 +650,13 @@ function samples(i, u0, u1, n) { const s = SEG[i], out = []; for (let k = 0; k <
 function buildTerrain() {
   TERRAIN.length = 0;
   poly([[-1600, 0], [1500, 0]], '#9c4630', '#3a1a12', '#ffffff', 0, '#cf6446', 'track');
-  poly([[1500, 0], [2900, 0]], '#5e4329', '#26180b', '#a1805a', 0, '#7d5c3b', 'dirt');
-  const m = samples(2, 0, 1, 60).concat([[WALL_X, SUMMIT_Y], [WALL_X, GROUND + 4]]);
+  poly([[SEG[SI.mine].x0, 0], [SEG[SI.mine].x1, 0]], '#5e4329', '#26180b', '#a1805a', 0, '#7d5c3b', 'dirt');
+  poly([[SEG[SI.mud].x0, 0], [SEG[SI.mud].x1, 0]], '#4a3019', '#1f130a', '#7a5532', 0, '#5c3b1f', 'dirt');
+  const m = samples(SI.climb, 0, 1, 60).concat([[WALL_X, SUMMIT_Y], [WALL_X, GROUND + 4]]);
   poly(m, '#5f5c72', '#211e33', '#a9a6c0', SUMMIT_Y, '#7a778f', 'rock');
   poly([[WALL_X, GROUND], [CANYON_L, GROUND]], '#2f6e3a', '#132a18', '#7ccf72', GROUND, '#3f8a4a', 'grass');
-  poly([[CANYON_R, GROUND], [SEG[6].x0, GROUND]], '#2f6e3a', '#132a18', '#7ccf72', GROUND, '#3f8a4a', 'grass');
-  poly([[SEG[6].x0, GROUND], [CHASM_L, GROUND]], '#474a28', '#1d1f0c', '#8f9455', GROUND, '#5d6136', 'dirt');
+  poly([[CANYON_R, GROUND], [SEG[SI.tank].x0, GROUND]], '#2f6e3a', '#132a18', '#7ccf72', GROUND, '#3f8a4a', 'grass');
+  poly([[SEG[SI.tank].x0, GROUND], [CHASM_L, GROUND]], '#474a28', '#1d1f0c', '#8f9455', GROUND, '#5d6136', 'dirt');
   poly([[CHASM_R, GROUND], [FINISH_X + 2400, GROUND]], '#9c4630', '#3a1a12', '#ffffff', GROUND, '#cf6446', 'track');
 }
 
@@ -687,7 +754,7 @@ function drawCrate(c, cr) {
 }
 function drawWorld(c, vx0, vx1) {
   drawStands(c, -1500, 1500, 0, vx0, vx1);
-  drawStands(c, SEG[8].x0 - 150, FINISH_X + 1500, GROUND, vx0, vx1);
+  drawStands(c, SEG[SI.final].x0 - 150, FINISH_X + 1500, GROUND, vx0, vx1);
   for (const t of TANKS) if (inView(t.x - 200, t.x + 200, vx0, vx1)) drawTank(c, t);
   // canyon and chasm depths
   if (inView(CANYON_L, CANYON_R, vx0, vx1)) {
@@ -713,12 +780,12 @@ function drawWorld(c, vx0, vx1) {
     c.strokeStyle = T.surf; c.lineWidth = T.kind === 'track' ? 4 : 7; c.stroke(T.edge);
   }
   // snow cap and rope anchors
-  if (inView(SEG[2].x0 + 800, WALL_X, vx0, vx1)) {
+  if (inView(SEG[SI.climb].x0 + 800, WALL_X, vx0, vx1)) {
     c.strokeStyle = '#f4f7ff'; c.lineWidth = 14; c.lineCap = 'round'; c.beginPath();
-    samples(2, 0.78, 1, 20).concat([[WALL_X - 4, SUMMIT_Y]]).forEach((q, k) => (k ? c.lineTo(q[0], q[1] + 2) : c.moveTo(q[0], q[1] + 2))); c.stroke();
+    samples(SI.climb, 0.78, 1, 20).concat([[WALL_X - 4, SUMMIT_Y]]).forEach((q, k) => (k ? c.lineTo(q[0], q[1] + 2) : c.moveTo(q[0], q[1] + 2))); c.stroke();
     c.fillStyle = '#c8ccdd'; for (let k = 0; k < 4; k++) c.fillRect(WALL_X - 16 - k * 9, SUMMIT_Y - 16, 4, 16);
-    c.fillStyle = '#e8e8f0'; c.fillRect(SEG[3].x0 + 40, SUMMIT_Y - 110, 5, 110);
-    c.fillStyle = '#ff3d6e'; c.beginPath(); c.moveTo(SEG[3].x0 + 45, SUMMIT_Y - 110); c.lineTo(SEG[3].x0 + 45 + 52 + Math.sin(G.time * 6) * 4, SUMMIT_Y - 96); c.lineTo(SEG[3].x0 + 45, SUMMIT_Y - 80); c.fill();
+    c.fillStyle = '#e8e8f0'; c.fillRect(SEG[SI.rappel].x0 + 40, SUMMIT_Y - 110, 5, 110);
+    c.fillStyle = '#ff3d6e'; c.beginPath(); c.moveTo(SEG[SI.rappel].x0 + 45, SUMMIT_Y - 110); c.lineTo(SEG[SI.rappel].x0 + 45 + 52 + Math.sin(G.time * 6) * 4, SUMMIT_Y - 96); c.lineTo(SEG[SI.rappel].x0 + 45, SUMMIT_Y - 80); c.fill();
     c.strokeStyle = 'rgba(30,25,45,.5)'; c.lineWidth = 3; for (let y = SUMMIT_Y + 60; y < GROUND - 40; y += 110) { c.beginPath(); c.moveTo(WALL_X - 6, y); c.lineTo(WALL_X - 40, y + 30); c.lineTo(WALL_X - 18, y + 70); c.stroke(); }
   }
   for (const r of DECOR.rocks) if (r.x > vx0 - 40 && r.x < vx1 + 40) { c.fillStyle = '#5a5870'; c.beginPath(); c.ellipse(r.x, r.y, r.r, r.r * 0.6, 0, 0, TAU); c.fill(); }
@@ -729,28 +796,29 @@ function drawWorld(c, vx0, vx1) {
     c.lineWidth = 9; c.strokeStyle = '#ff3d6e'; c.beginPath(); c.moveTo(hx - 12, -58); c.lineTo(hx + 12, -14); c.stroke();
     c.strokeStyle = '#fff'; c.lineWidth = 9; c.setLineDash([7, 7]); c.beginPath(); c.moveTo(hx - 12, -58); c.lineTo(hx + 12, -14); c.stroke(); c.setLineDash([]);
   }
-  if (inView(1400, 2950, vx0, vx1)) {
-    drawSign(c, 1560, 0, '지뢰 주의', '#ffd24a');
+  if (inView(SEG[SI.mud].x0 - 120, SEG[SI.mud].x1 + 60, vx0, vx1)) drawMudPool(c, false);
+  if (inView(SEG[SI.mine].x0 - 100, SEG[SI.mine].x1 + 50, vx0, vx1)) {
+    drawSign(c, SEG[SI.mine].x0 + 60, 0, '지뢰 주의', '#ffd24a');
     for (const m of DECOR.mines) if (m.x > vx0 - 30 && m.x < vx1 + 30) {
       const y = m.dz * 16 + 4; c.fillStyle = '#3a3a40'; c.beginPath(); c.ellipse(m.x, y, 13, 5, 0, 0, TAU); c.fill();
       c.fillStyle = Math.sin(G.time * 5 + m.ph) > 0.4 ? '#ff2a2a' : '#5a1010'; c.beginPath(); c.arc(m.x, y - 4, 3, 0, TAU); c.fill();
     }
   }
-  if (inView(SEG[4].x0 - 50, SEG[4].x0 + 250, vx0, vx1)) {
-    const hx = SEG[4].x0 + 120; c.fillStyle = '#2b3a2b'; c.beginPath(); c.ellipse(hx, GROUND + 3, 70, 12, 0, 0, TAU); c.fill();
+  if (inView(SEG[SI.heli].x0 - 50, SEG[SI.heli].x0 + 250, vx0, vx1)) {
+    const hx = SEG[SI.heli].x0 + 120; c.fillStyle = '#2b3a2b'; c.beginPath(); c.ellipse(hx, GROUND + 3, 70, 12, 0, 0, TAU); c.fill();
     c.strokeStyle = '#ffd24a'; c.lineWidth = 3; c.stroke(); c.fillStyle = '#ffd24a'; c.font = `22px ${FONT_DISPLAY}`; c.textAlign = 'center'; c.fillText('H', hx, GROUND + 10); c.textAlign = 'left';
   }
-  if (inView(SEG[6].x0, SEG[7].x0, vx0, vx1)) {
+  if (inView(SEG[SI.tank].x0, SEG[SI.bridge].x0, vx0, vx1)) {
     for (const k of DECOR.craters) { c.fillStyle = 'rgba(20,18,8,.55)'; c.beginPath(); c.ellipse(k.x, GROUND + 8 + k.dz * 12, k.r, k.r * 0.3, 0, 0, TAU); c.fill(); }
     for (const w of DECOR.wires) { c.strokeStyle = '#9a9aa6'; c.lineWidth = 2; c.beginPath(); for (let k = 0; k <= 10; k++) c.lineTo(w.x + k * 14, GROUND - 22 + (k % 2 ? -8 : 8)); c.stroke(); }
     for (const b of DECOR.bags) { const y = b.front ? GROUND + 26 : GROUND - 16; for (let k = 0; k < 3; k++) { c.fillStyle = k % 2 ? '#b39a6a' : '#c8ad78'; rr(c, b.x + k * 26 - 39, y - 14, 30, 16, 7); c.fill(); } }
   }
-  if (inView(SEG[7].x0 - 40, SEG[7].x1 + 40, vx0, vx1)) {
-    drawSign(c, SEG[7].x0 - 30, GROUND, 'TNT 위험', '#ff7a6a');
+  if (inView(SEG[SI.bridge].x0 - 40, SEG[SI.bridge].x1 + 40, vx0, vx1)) {
+    drawSign(c, SEG[SI.bridge].x0 - 30, GROUND, 'TNT 위험', '#ff7a6a');
     c.strokeStyle = '#6b4a2a'; c.lineWidth = 4;
-    for (const off of [-48, -30]) { c.beginPath(); for (let k = 0; k <= 30; k++) { const p = SEG[7].f(k / 30, SEG[7].x0, SEG[7].y0); k ? c.lineTo(p[0], p[1] + off) : c.moveTo(p[0], p[1] + off); } c.stroke(); }
+    for (const off of [-48, -30]) { c.beginPath(); for (let k = 0; k <= 30; k++) { const p = SEG[SI.bridge].f(k / 30, SEG[SI.bridge].x0, SEG[SI.bridge].y0); k ? c.lineTo(p[0], p[1] + off) : c.moveTo(p[0], p[1] + off); } c.stroke(); }
     for (let k = 0; k <= 36; k++) {
-      const p = SEG[7].f(k / 36, SEG[7].x0, SEG[7].y0);
+      const p = SEG[SI.bridge].f(k / 36, SEG[SI.bridge].x0, SEG[SI.bridge].y0);
       c.fillStyle = k % 2 ? '#8a5f37' : '#a0703f'; c.fillRect(p[0] - 11, p[1] - 3, 22, 30);
       if (k % 6 === 0) { c.fillStyle = '#5a3d22'; c.fillRect(p[0] - 3, p[1] - 50, 6, 50); }
     }
@@ -759,6 +827,30 @@ function drawWorld(c, vx0, vx1) {
   if (inView(FINISH_X - 300, FINISH_X + 300, vx0, vx1)) {
     for (let y = GROUND - 40, r = 0; y < GROUND + 44; y += 10, r++) for (let k = 0; k < 3; k++) { c.fillStyle = (r + k) % 2 ? '#15151c' : '#fff'; c.fillRect(FINISH_X - 15 + k * 10, y, 10, 10); }
     drawArch(c, FINISH_X - 20, GROUND - 40, 'FINISH', '#e59a12');
+  }
+}
+
+function mudEdge(off, wave) {
+  const S = SEG[SI.mud], pts = [];
+  for (let k = 0; k <= 40; k++) { const u = 0.02 + 0.96 * (k / 40), p = S.f(u, S.x0, S.y0); pts.push([p[0], Math.min(p[1], S.y0 + 8) + off + (wave ? Math.sin(G.time * 3 + k * 0.9) * 3 : 0)]); }
+  return pts;
+}
+function drawMudPool(c, front) {
+  const S = SEG[SI.mud];
+  if (!front) {
+    drawSign(c, S.x0 - 30, 0, '진흙탕', '#c8955a');
+    const top = mudEdge(-10, true), bot = mudEdge(58, false);
+    c.fillStyle = '#4b2f17'; c.beginPath(); top.forEach((q, k) => (k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]))); for (let k = bot.length - 1; k >= 0; k--) c.lineTo(bot[k][0], bot[k][1]); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(190,140,90,.55)'; c.lineWidth = 3; c.beginPath(); top.forEach((q, k) => (k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]))); c.stroke();
+    for (let k = 0; k < 9; k++) {
+      const u = ((G.time * 0.13 + k * 0.111) % 1), x = S.x0 + 40 + (S.x1 - S.x0 - 80) * ((k * 0.37) % 1), rr2 = 3 + 7 * Math.sin(Math.PI * u);
+      c.strokeStyle = `rgba(210,170,120,${0.5 * (1 - u)})`; c.lineWidth = 2; c.beginPath(); c.arc(x, S.y0 + 12 + (k % 3) * 12, rr2, Math.PI, TAU); c.stroke();
+    }
+  } else {
+    const top = mudEdge(4, true), bot = mudEdge(62, false);
+    c.fillStyle = 'rgba(88,56,28,.93)'; c.beginPath(); top.forEach((q, k) => (k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]))); for (let k = bot.length - 1; k >= 0; k--) c.lineTo(bot[k][0], bot[k][1]); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(214,170,120,.7)'; c.lineWidth = 2.5; c.beginPath(); top.forEach((q, k) => (k ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]))); c.stroke();
+    c.fillStyle = 'rgba(255,230,190,.25)'; for (let k = 0; k < 14; k++) { const x = S.x0 + 30 + (S.x1 - S.x0 - 60) * ((k * 0.618) % 1); c.beginPath(); c.ellipse(x + Math.sin(G.time + k) * 6, S.y0 + 18 + (k % 4) * 9, 14, 2.5, 0, 0, TAU); c.fill(); }
   }
 }
 
@@ -841,6 +933,13 @@ function drawRunner(c, x, y, s, r, o) {
   c.fillStyle = col.base; c.beginPath(); c.ellipse(0, -s * 0.02, s * 0.36, s * 0.34, 0, 0, TAU); c.fill();
   c.globalAlpha = 0.32; c.fillStyle = col.dark; c.beginPath(); c.ellipse(0, s * 0.08, s * 0.33, s * 0.22, 0, 0, Math.PI); c.fill(); c.globalAlpha = 1;
   c.fillStyle = 'rgba(255,255,255,.38)'; c.beginPath(); c.ellipse(-s * 0.13, -s * 0.18, s * 0.12, s * 0.065, -0.55, 0, TAU); c.fill();
+  if (o.mud > 0.02) {
+    const lv = Math.min(1, o.mud * 1.3);
+    c.globalAlpha = Math.min(0.85, o.mud * 0.85); c.fillStyle = '#5e3a1a';
+    c.beginPath(); c.ellipse(0, s * (0.32 - 0.34 * lv), s * 0.37, s * 0.36 * lv, 0, 0, TAU); c.fill();
+    c.globalAlpha = Math.min(0.7, o.mud); c.fillStyle = '#7a4c22'; for (let k = 0; k < 3; k++) { c.beginPath(); c.ellipse(-s * 0.18 + k * s * 0.16, s * 0.3, s * 0.035, s * 0.07, 0, 0, TAU); c.fill(); }
+    c.globalAlpha = 1;
+  }
   if (mood === 'stun') { c.globalAlpha = 0.62; c.fillStyle = '#16161e'; c.beginPath(); c.ellipse(0, -s * 0.02, s * 0.36, s * 0.34, 0, 0, TAU); c.fill(); c.globalAlpha = 1; }
   c.strokeStyle = mood === 'zap' && Math.sin(G.time * 60) > 0 ? '#ff3d6e' : 'rgba(10,12,30,.55)';
   c.lineWidth = mood === 'zap' ? Math.max(2, s * 0.08) : Math.max(1, s * 0.04);
@@ -1188,7 +1287,7 @@ const HZ = {
       h.rot -= dt * 9;
     },
     draw(c, h) {
-      const p = pathAt(Math.max(STAGE_A[2], h.b)), x = p.x + h.ox, y = p.y - 22 + h.oy - Math.abs(Math.sin(h.t * 9)) * 18;
+      const p = pathAt(Math.max(STAGE_A[SI.climb], h.b)), x = p.x + h.ox, y = p.y - 22 + h.oy - Math.abs(Math.sin(h.t * 9)) * 18;
       c.save(); c.globalAlpha = h.hit ? Math.max(0, 1 - h.t / 1.2) : 1; c.translate(x, y); c.rotate(h.rot);
       c.fillStyle = '#6e6b80'; c.beginPath(); c.arc(0, 0, 24, 0, TAU); c.fill(); c.strokeStyle = '#3f3c50'; c.lineWidth = 3; c.beginPath(); c.moveTo(-10, -8); c.lineTo(4, 2); c.lineTo(-2, 14); c.stroke();
       c.fillStyle = 'rgba(255,255,255,.25)'; c.beginPath(); c.arc(-8, -9, 7, 0, TAU); c.fill(); c.restore();
@@ -1325,6 +1424,7 @@ function render() {
   drawDecals(c);
   drawItems(c, vx0, vx1);
   drawRacers(c, vx0, vx1);
+  if (inView(SEG[SI.mud].x0 - 80, SEG[SI.mud].x1 + 80, vx0, vx1)) drawMudPool(c, true);
   if (G.dark > 0.01) { c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = `rgba(3,5,18,${G.dark})`; c.fillRect(0, 0, W, H); world(); }
   for (const h of G.hz) HZ[h.type].draw(c, h);
   drawParticles(c);
@@ -1390,8 +1490,8 @@ const G = {
   lead: 0, leaderId: -1, lastLeadMsg: -9, flags: {}, top5: [], finishWait: 0, rankTimer: 0,
   chapter: -1, chapCard: null, chapSub: '', snaps: [], stats: {}, beats: [], narr: [], posTimer: 0,
 };
-const EV = ['mine', 'missile', 'shell', 'tnt', 'fall', 'lightning', 'bonus'];
-const EV_GROUP = { trip: 'fall', rock: 'fall', snap: 'fall', mine: 'mine', missile: 'missile', shell: 'shell', tnt: 'tnt', lightning: 'lightning', bonus: 'bonus' };
+const EV = ['mine', 'mud', 'missile', 'shell', 'tnt', 'fall', 'lightning', 'bonus'];
+const EV_GROUP = { mudslip: 'mud', stuck: 'mud', trip: 'fall', rock: 'fall', snap: 'fall', mine: 'mine', missile: 'missile', shell: 'shell', tnt: 'tnt', lightning: 'lightning', bonus: 'bonus' };
 const GAP = { normal: 1.4, many: 1.0, chaos: 0.62 };
 const BASE_GAP = 1.05;
 
@@ -1402,7 +1502,7 @@ function prepareRacers(list) {
       id: i, lane: i, name: p.name, tickets: p.tickets, col: racerColor(ci), acc: ci % 6,
       a: 0, P: 0, debt: 0, fx: null, v: 0, phase: Math.random() * TAU, finished: false, place: 0, finishT: 0,
       rank: i, T: 60, gT: 1, wA: 0, w1: 0, p1: 0, w2: 0, p2: 0, tagT: 0, lastHit: -9, bumps: [], pos: i + 1, bestPos: 99, leadT: 0,
-      dz: (i * 0.6180339 + 0.31) % 1, ox: 0, oy: 0, sc: 1, wx: 0, wy: 0, mode: 'run', stage: 0,
+      dz: (i * 0.6180339 + 0.31) % 1, ox: 0, oy: 0, sc: 1, wx: 0, wy: 0, mode: 'run', stage: 0, mud: 0,
     };
   });
 }
@@ -1424,7 +1524,7 @@ function resetRace() {
   G.flags = {}; G.leaderId = -1; G.lastLeadMsg = -9; G.lead = 0; G.finishWait = 0;
   G.chapter = -1; G.chapCard = null; G.chapSub = ''; G.posTimer = 0; G.snaps = []; G.stats = {}; G.beats = []; G.narr = [];
   CRATES.forEach((c) => { c.alive = true; c.respawn = 0; }); TANKS.forEach((t) => { t.flash = 0; t.recoil = 0; });
-  for (const r of G.racers) Object.assign(r, { a: 0, P: 0, debt: 0, fx: null, v: 0, finished: false, place: 0, finishT: 0, tagT: 0, lastHit: -9, pos: r.id + 1, bestPos: 99, leadT: 0 });
+  for (const r of G.racers) Object.assign(r, { a: 0, P: 0, debt: 0, fx: null, v: 0, finished: false, place: 0, finishT: 0, tagT: 0, lastHit: -9, pos: r.id + 1, bestPos: 99, leadT: 0, mud: 0 });
 }
 
 /* ---------- events ---------- */
@@ -1443,6 +1543,7 @@ function canTarget(r, type, scripted) {
   if (type === 'snap' && (s.mode !== 'rappel' || s.u > 0.78)) return false;
   if (type === 'missile' && (!(s.mode === 'heli' || s.mode === 'chute') || s.u > 0.8 || (s.mode === 'heli' && s.u < 0.2))) return false;
   if ((type === 'rock' || type === 'tnt') && s.u > 0.85) return false;
+  if ((type === 'mudslip' || type === 'stuck') && (s.mode !== 'mud' || s.u < 0.08 || s.u > 0.82)) return false;
   if (type === 'bonus' && (s.mode === 'rappel' || G.items.some((it) => it.id === r.id) || r.a + 1.6 / r.T > STAGE_A[s.i + 1] - 0.004)) return false;
   return true;
 }
@@ -1471,6 +1572,8 @@ function applyHit(r, kind, o = {}) {
     heliHit: { mult: 0.25, dur: 1.5 },
     chuteHit: { multFn: (t) => (t < 0.7 ? 0 : 0.45), dur: 1.8 },
     trip: { mult: 0, dur: 1.0 },
+    mudslip: { mult: 0, dur: 1.35 },
+    stuck: { mult: 0.15, dur: 1.5 },
     boost: { mult: 2.2, dur: 1.6 },
   }[kind];
   r.fx = Object.assign({ kind, t: 0 }, F); r.tagT = Math.max(r.tagT, 2.2); r.lastHit = G.t;
@@ -1481,7 +1584,9 @@ function triggerEvent(type, r) {
   switch (type) {
     case 'trip': applyHit(r, 'trip'); dust(r.wx, r.wy + 8, 10); floatText(r.wx, r.wy - RS, '꽈당!', '#ffe08a'); Sound.sfx.thud(); say('trip', [r]); break;
     case 'mine': G.hz.push({ type, r, t: 0 }); Sound.sfx.minebeep(); say('mine', [r]); break;
-    case 'rock': { const b0 = Math.min(STAGE_A[3] - 0.002, r.a + 0.03); G.hz.push({ type, r, t: 0, b0, b: b0, rot: 0, ox: r.ox, oy: r.oy, hit: false }); Sound.sfx.rumble(); say('rock', [r]); break; }
+    case 'mudslip': applyHit(r, 'mudslip'); r.mud = 1; mudSplash(r.wx, r.wy, 30); floatText(r.wx, r.wy - RS, '철퍽!', '#d9a066'); Sound.sfx.splash(); say('mudslip', [r]); break;
+    case 'stuck': applyHit(r, 'stuck'); r.mud = Math.max(r.mud, 0.7); mudSplash(r.wx, r.wy, 14); floatText(r.wx, r.wy - RS, '푹!', '#d9a066'); Sound.sfx.thud(); say('stuck', [r]); break;
+    case 'rock': { const b0 = Math.min(STAGE_A[SI.rappel] - 0.002, r.a + 0.03); G.hz.push({ type, r, t: 0, b0, b: b0, rot: 0, ox: r.ox, oy: r.oy, hit: false }); Sound.sfx.rumble(); say('rock', [r]); break; }
     case 'lightning': G.hz.push({ type, r, t: 0, phase: 'warn', cx: r.wx, cy: r.wy - 340 }); Sound.sfx.warn(); say('lightning_warn', [r]); break;
     case 'snap': applyHit(r, 'snap'); floatText(r.wx, r.wy - RS, '로프가!', '#ffd27a'); Sound.sfx.snap(); say('snap', [r]); break;
     case 'missile': G.hz.push({ type, r, t: 0, x: r.wx - rand(380, 620), y: GROUND + 20, vx: 0, vy: -400, sp: 500 }); Sound.sfx.launch(); say(r.mode === 'heli' ? 'missile_heli' : 'missile_chute', [r]); break;
@@ -1495,11 +1600,14 @@ function triggerEvent(type, r) {
     }
     case 'tnt': {
       let cr = CRATES.find((c) => c.alive && c.x > r.wx + 10 && c.x < r.wx + 260 && !G.hz.some((h) => h.crate === c));
-      if (!cr) { const p = pathAt(Math.min(STAGE_A[8] - 0.003, r.a + 0.008)); cr = { x: p.x + 40, y: p.y, alive: true, temp: true }; }
+      if (!cr) { const p = pathAt(Math.min(STAGE_A[SI.final] - 0.003, r.a + 0.008)); cr = { x: p.x + 40, y: p.y, alive: true, temp: true }; }
       G.hz.push({ type, r, t: 0, crate: cr }); Sound.sfx.fuse(); say('tnt', [r]); break;
     }
     case 'bonus': G.items.push({ type, id: r.id, a: r.a + 1.5 / r.T, t: 0 }); break;
   }
+}
+function mudSplash(x, y, n) {
+  burst(n, () => { const a = rand(-Math.PI * 0.95, -Math.PI * 0.05), sp = rand(120, 380); return { kind: 'drop', x: x + rand(-14, 14), y: y + 4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 950, life: rand(0.4, 0.8), size: rand(2.5, 5), color: Math.random() < 0.5 ? '#6b4423' : '#8a5a2e' }; });
 }
 function pickBonus(r, it) {
   G.items.splice(G.items.indexOf(it), 1);
@@ -1629,6 +1737,8 @@ function update(dtr) {
     const f = r.fx;
     if (f && f.kind === 'blast' && !f.landed && f.t > 0.85) { f.landed = true; dust(r.wx, r.wy + 8, 12); Sound.sfx.thud(); }
     if (f && f.kind === 'stun' && Math.random() < 0.3) emit({ kind: 'spark', x: r.wx + rand(-20, 20), y: r.wy - RS * 0.5 + rand(-20, 10), vx: rand(-80, 80), vy: rand(-80, 80), life: 0.15, size: 1.6, color: '#bff4ff' });
+    if (r.mode === 'mud') r.mud = Math.max(r.mud, Math.min(0.55, r.mud + dt * 0.4)); else r.mud = Math.max(0, r.mud - dt * 0.1);
+    if (racing && r.mode === 'mud' && !r.finished && Math.random() < (f && f.kind === 'stuck' ? 0.7 : 0.14)) mudSplash(r.wx, r.wy, f && f.kind === 'stuck' ? 3 : 1);
     if (racing && !f && !r.finished && (r.mode === 'run' || r.mode === 'climb') && Math.random() < 0.05) emit({ kind: 'dust', x: r.wx - 14, y: r.wy + 6, vx: -rand(20, 60), vy: -rand(5, 25), life: 0.5, size: 4, color: '#e9c4a0' });
   }
   for (const it of G.items) it.t += dt;
@@ -1649,11 +1759,12 @@ function update(dtr) {
 
 function runnerState(r) {
   const s = RS * r.sc, mode = r.mode;
-  const o = { phase: r.phase, run: 1, mood: 'run', lean: 0.06, spin: 0, dy: 0, dx: 0, glow: false, vehicle: null, flip: false, noShadow: false };
+  const o = { phase: r.phase, run: 1, mood: 'run', lean: 0.06, spin: 0, dy: 0, dx: 0, glow: false, vehicle: null, flip: false, noShadow: false, mud: r.mud };
   if (G.phase === 'idle') { o.run = 0.3; o.mood = 'ready'; o.lean = 0; o.dy = -Math.abs(Math.sin(G.time * 3 + r.id)) * s * 0.06; return o; }
   if (G.phase === 'countdown') { o.run = 0; o.mood = 'ready'; o.lean = 0.24; return o; }
   if (mode === 'climb') { const p0 = pathAt(r.a), p1 = pathAt(Math.min(r.a + 0.004, 1)); o.lean = Math.atan2(p1.y - p0.y, p1.x - p0.x) * 0.6 + 0.12; }
   else if (mode === 'rappel') { o.mood = 'ready'; o.run = 0.35; o.lean = -0.5; o.flip = true; o.vehicle = 'rope'; o.noShadow = true; o.dx = Math.abs(Math.sin(G.time * 2.3 + r.dz * 4)) * 24; }
+  else if (mode === 'mud') { o.run = 0.7; o.lean = 0.28; }
   else if (mode === 'heli') { o.mood = 'hang'; o.run = 0.6; o.lean = Math.sin(G.time * 1.7 + r.dz * 5) * 0.12; o.vehicle = 'heli'; o.noShadow = true; }
   else if (mode === 'chute') { o.mood = 'hang'; o.run = 0.5; o.lean = Math.sin(G.time * 1.5 + r.dz * 6) * 0.1; o.vehicle = 'chute'; o.noShadow = true; }
   else if (r.stage === 0) { for (const hx of HURDLES) { const d = r.wx - hx; if (d > -48 && d < 48) { o.dy = -Math.sin(Math.PI * (d + 48) / 96) * s * 0.95; o.run = 0.25; o.lean = 0.25; } } }
@@ -1669,6 +1780,8 @@ function runnerState(r) {
       case 'chuteHit': if (f.t < 0.7) { o.mood = 'flail'; o.spin = f.t * 9; } else o.mood = 'trap'; break;
       case 'trip': { o.mood = 'trap'; o.run = 0; const q = Math.min(1, f.t / 0.25), up = f.t > 0.75 ? (f.t - 0.75) / 0.25 : 0; o.spin = 1.35 * q * (1 - up); o.dy = s * 0.28 * q * (1 - up); break; }
       case 'boost': o.mood = 'boost'; o.run = 1; o.lean = 0.22; o.glow = true; break;
+      case 'mudslip': { o.mood = 'trap'; o.run = 0; const q = Math.min(1, f.t / 0.22), up = f.t > 1.0 ? (f.t - 1.0) / 0.35 : 0; o.spin = 1.5 * q * (1 - up); o.dy = s * 0.34 * q * (1 - up); break; }
+      case 'stuck': o.mood = 'trap'; o.run = 2.2; o.phase = G.time * 34; o.dy = s * 0.14; o.lean = -0.12 + Math.sin(G.time * 20) * 0.06; break;
     }
   }
   if (r.finished) {
@@ -1680,7 +1793,7 @@ function runnerState(r) {
 }
 
 /* ---------- story: stages, roles, narration ---------- */
-const EV_NAME = { trip: '허들', mine: '지뢰', rock: '낙석', lightning: '번개', snap: '로프 사고', missile: '미사일', shell: '포탄', tnt: 'TNT', bonus: '보급 상자' };
+const EV_NAME = { mudslip: '진흙 미끄럼', stuck: '진흙 빠짐', trip: '허들', mine: '지뢰', rock: '낙석', lightning: '번개', snap: '로프 사고', missile: '미사일', shell: '포탄', tnt: 'TNT', bonus: '보급 상자' };
 
 function stageDirector() {
   const lead = G.racers.reduce((b, r) => (r.a > b.a ? r : b), G.racers[0]);
@@ -1698,6 +1811,9 @@ function enterStage(i) {
   }
   G.chapSub = sub;
   Sound.rotorLevel(st.key === 'heli' ? 0.22 : 0);
+  Sound.rainLevel(st.key === 'mud' || st.key === 'climb' ? 0.22 : 0);
+  if (st.key === 'mud') Sound.sfx.thunder();
+  Sound.setIntensity(st.key === 'final' ? 2 : 1);
   if (i > 0) { Sound.sfx.chapter(); sayText(`${st.no}  ${st.title}. ${sub}`, st.icon); }
   if (st.key === 'final') { Sound.crowdLevel(0.24); Sound.sfx.roll(); }
 }
@@ -1811,13 +1927,20 @@ function weatherTick(dt) {
   if (G.phase !== 'race' && G.phase !== 'finish') return;
   if (G.chapCard) { G.chapCard.t += dt; if (G.chapCard.t > 2.5) G.chapCard = null; }
   const key = G.chapter >= 0 ? STAGES[G.chapter].key : '';
+  if (key === 'mud' || key === 'climb') {
+    G.darkT = Math.max(G.darkT, 0.2);
+    const z = G.cam.z, hw = W / (2 * z) + 120, hh = H / (2 * z);
+    for (let i = 0; i < 12; i++) emit({ kind: 'rain', x: G.cam.x + rand(-hw, hw), y: G.cam.y + rand(-hh, hh), vx: -240, vy: 1150, life: rand(0.12, 0.2), size: 1.6 / z, color: 'rgba(200,222,255,.7)' });
+    G.stormT = (G.stormT || 0) - dt;
+    if (G.stormT <= 0) { G.stormT = rand(2.0, 3.6); G.flash = Math.max(G.flash, 0.2); setTimeout(() => Sound.sfx.thunder(), 300); }
+  }
   if (key === 'tank' && Math.random() < dt * 0.8) {
     const x = G.cam.x + rand(-900, 900);
     emit({ kind: 'flashball', x, y: GROUND - rand(160, 260), size: rand(20, 40), life: 0.25 });
     setTimeout(() => Sound.sfx.distant(), 200);
   }
   if ((key === 'tank' || key === 'bridge') && Math.random() < dt * 3) emit({ kind: 'smoke', x: G.cam.x + rand(-1000, 1000), y: GROUND - 60, vx: rand(5, 20), vy: rand(-40, -20), life: rand(3, 5), size: rand(20, 36), color: '#4a4048' });
-  if (key === 'climb' && Math.random() < dt * 20) emit({ kind: 'dot', x: G.cam.x + rand(-900, 900), y: G.cam.y - rand(200, 500), vx: rand(-40, -10), vy: rand(40, 90), life: rand(2, 4), size: rand(1.5, 3), color: 'rgba(255,255,255,.8)' });
+  if (false) emit({ kind: 'dot', x: G.cam.x + rand(-900, 900), y: G.cam.y - rand(200, 500), vx: rand(-40, -10), vy: rand(40, 90), life: rand(2, 4), size: rand(1.5, 3), color: 'rgba(255,255,255,.8)' });
 }
 
 function buildHighlights() {
@@ -1854,6 +1977,7 @@ const ICONS = {
   tnt: '<svg viewBox="0 0 24 24"><rect x="5" y="9" width="4" height="12" rx="1" fill="currentColor"/><rect x="10" y="9" width="4" height="12" rx="1" fill="currentColor"/><rect x="15" y="9" width="4" height="12" rx="1" fill="currentColor"/><path d="M12 9c0-3 2-4 4-5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17" cy="3.5" r="1.7" fill="currentColor"/></svg>',
   fall: FALL_ICON, rope: FALL_ICON, trip: FALL_ICON, rock: FALL_ICON, snap: FALL_ICON,
   climb: '<svg viewBox="0 0 24 24"><path d="M2 20l7-12 4 6 3-4 6 10z" fill="currentColor"/></svg>',
+  mud: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="18" rx="10" ry="3.5" fill="currentColor"/><circle cx="7" cy="10.5" r="2.2" fill="currentColor"/><circle cx="12" cy="6.5" r="2.6" fill="currentColor"/><circle cx="17" cy="10.5" r="2" fill="currentColor"/></svg>',
   heli: '<svg viewBox="0 0 24 24"><rect x="5" y="9" width="12" height="7" rx="3.5" fill="currentColor"/><path d="M3 6h18M11 6v3M17 12h5M7 19h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   chute: '<svg viewBox="0 0 24 24"><path d="M3 11a9 7 0 0 1 18 0z" fill="currentColor"/><path d="M4 11l7 7M20 11l-7 7M12 11v7" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="19.5" r="2" fill="currentColor"/></svg>',
   bonus: '<svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="10" rx="1.5" fill="currentColor"/><rect x="3" y="7" width="18" height="4" rx="1" fill="currentColor"/><path d="M12 7c-3-5-6-3-4 0M12 7c3-5 6-3 4 0" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
@@ -1861,7 +1985,7 @@ const ICONS = {
   run: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6l6 6-6 6M12 6l6 6-6 6"/></svg>',
 };
 const EV_INFO = {
-  mine: ['지뢰', '#ff7a4a'], missile: ['미사일', '#ff3d6e'], shell: ['탱크 포격', '#9fd36a'], tnt: ['TNT', '#ff5a3d'],
+  mine: ['지뢰', '#ff7a4a'], mud: ['진흙탕', '#c8955a'], missile: ['미사일', '#ff3d6e'], shell: ['탱크 포격', '#9fd36a'], tnt: ['TNT', '#ff5a3d'],
   fall: ['추락과 낙석', '#ffd27a'], lightning: ['번개', '#8fe9ff'], bonus: ['보급 상자', '#ffc83d'],
 };
 const LINES = {
@@ -1869,6 +1993,8 @@ const LINES = {
   go: ['출발! {count}명이 장애물 코스로 뛰어듭니다', '탕! 레이스가 시작됐습니다'],
   trip: ['꽈당! {n:이/가} 허들에 걸려 넘어집니다', '{n}, 허들에 발이 걸렸습니다!'],
   mine: ['삑삑삑... {n:이/가} 지뢰를 밟았습니다!', '지뢰 경보! {n} 발밑이 수상합니다'],
+  mudslip: ['철퍽! {n:이/가} 진흙탕에 얼굴부터 처박힙니다', '{n}, 진흙에 미끄러져 온몸이 흙투성이!'],
+  stuck: ['{n:이/가} 진흙에 발이 빠졌습니다! 헛발질만 계속', '푹! {n}, 진흙탕에 갇혔습니다'],
   rock: ['낙석 주의! 바위가 {n:을/를} 향해 굴러옵니다', '{n} 머리 위로 바위가 쏟아집니다!'],
   lightning_warn: ['산 정상에 먹구름! 표적은 {n}', '번개 경보! {n} 머리 위가 어두워집니다'],
   snap: ['로프가 풀렸다! {n} 급추락!', '{n}의 로프가 미끄러집니다! 아찔합니다'],
@@ -1889,11 +2015,11 @@ const LINES = {
   climber: ['{n:이/가} 무섭게 추격합니다. 순위 {gain}계단 상승!', '{n}, 뒤에서부터 {gain}명을 제쳤습니다!'],
 };
 const LINE_TYPE = {
-  trip: 'fall', mine: 'mine', rock: 'fall', lightning_warn: 'lightning', snap: 'fall', missile_heli: 'missile', missile_chute: 'missile',
+  trip: 'fall', mine: 'mine', mudslip: 'mud', stuck: 'mud', rock: 'fall', lightning_warn: 'lightning', snap: 'fall', missile_heli: 'missile', missile_chute: 'missile',
   shell: 'shell', tnt: 'tnt', bonus: 'bonus', lead: 'run', half: 'run', climber: 'run', decoy_lead: 'run', decoy_hit: 'fall', under_lead: 'bonus', under_lead_nt: 'bonus',
 };
 const TYPE_COLOR = {
-  mine: '#ff7a4a', missile: '#ff3d6e', shell: '#9fd36a', tank: '#9fd36a', tnt: '#ff5a3d', fall: '#ffd27a', rope: '#ffd27a', trip: '#ffd27a', rock: '#ffd27a', snap: '#ffd27a',
+  mine: '#ff7a4a', mud: '#c8955a', mudslip: '#c8955a', stuck: '#c8955a', missile: '#ff3d6e', shell: '#9fd36a', tank: '#9fd36a', tnt: '#ff5a3d', fall: '#ffd27a', rope: '#ffd27a', trip: '#ffd27a', rock: '#ffd27a', snap: '#ffd27a',
   lightning: '#8fe9ff', bonus: '#ffc83d', flag: '#ffffff', run: '#b28dff', climb: '#bfeedd', heli: '#8fe9ff', chute: '#b28dff',
 };
 function fillLine(tpl, rs, extra) {
@@ -1925,8 +2051,8 @@ function sayText(text, type) {
 const SAMPLE = ['김하늘\t8', '이서준\t5', '박지민\t12', '최유나\t3', '정민호\t7', '강소라\t4', '조은비\t9', '윤태양\t2', '장미래\t6', '임도윤\t10', '한가람\t1', '오세영\t5'].join('\n');
 const DEFAULTS = {
   title: '12월 마감 럭키 레이스', list: SAMPLE, winners: 1, prizes: ['상품권 10만원', '커피 쿠폰 5매', '영화 예매권 2매'],
-  dur: 60, intensity: 'many', events: { mine: true, missile: true, shell: true, tnt: true, fall: true, lightning: true, bonus: true },
-  showTickets: true, sound: true, music: true,
+  dur: 60, intensity: 'many', events: { mine: true, mud: true, missile: true, shell: true, tnt: true, fall: true, lightning: true, bonus: true },
+  showTickets: true, sound: true, music: true, musicOffset: 0,
 };
 const SKEY = 'luckyrace.settings.v1', LKEY = 'luckyrace.log.v1';
 let S = JSON.parse(JSON.stringify(DEFAULTS));
@@ -2020,7 +2146,11 @@ function beginRace() {
   showOnly(null); buildBoard();
   resetRace(); planRace();
   G.phase = 'countdown'; G.cd = 3; G.nextEv = 1.5; G.goT = 0;
-  Sound.sfx.beep(); Sound.crowdStart(); Sound.crowdLevel(0.07); if (S.music) Sound.musicStart();
+  Sound.sfx.beep(); Sound.crowdStart(); Sound.crowdLevel(0.07); Sound.setIntensity(0);
+  if (S.music) {
+    if (TRACK && !Sound.hasTrack()) Sound.loadTrack(TRACK.raw.slice(0)).then(() => { if (G.phase === 'countdown' || G.phase === 'race') Sound.musicStart({ offset: S.musicOffset }); }).catch(() => Sound.musicStart());
+    else Sound.musicStart({ offset: S.musicOffset });
+  }
   const fav = G.roles && G.roles.fav;
   if (fav && S.showTickets && G.racers.length >= 3) sayText(`출전 선수 ${G.racers.length}명. 우승 후보는 추첨권 최다 ${fav.name}`, 'flag');
   else say('ready', []);
@@ -2055,7 +2185,8 @@ function showResult() {
   log.unshift({ at: when.toISOString(), title: S.title, seed: G.seed, n: G.racers.length, total, winners: winners.map((r, k) => ({ place: k + 1, name: r.name, tickets: r.tickets, prize: S.prizes[k] || '', share: pct(r.tickets, total) })) });
   store(LKEY, log.slice(0, 300));
   showOnly('result');
-  Sound.musicStop(); Sound.sfx.win(); setTimeout(() => Sound.crowdLevel(0.05, 2), 2600);
+  if (Sound.hasTrack()) setTimeout(() => { if (G.phase === 'done') Sound.musicStop(4); }, 2500); else Sound.musicStop();
+  Sound.sfx.win(); setTimeout(() => Sound.crowdLevel(0.05, 2), 2600);
   const cz = G.cam.z;
   burst(120, () => ({ kind: 'confetti', x: G.cam.x + rand(-W, W) / (2 * cz), y: G.cam.y - H / (2 * cz) - rand(0, 80), vx: rand(-50, 50), vy: rand(80, 240), g: 90, drag: 0.6, vr: rand(-10, 10), life: rand(3, 5), size: rand(7, 12), color: ['#ffc83d', '#ff3d6e', '#8fe9ff', '#5fe0a1', '#ffffff', '#b28dff'][Math.floor(rand(0, 6))] }));
 }
@@ -2087,8 +2218,25 @@ function nextRace() {
   setTimeout(() => { if (G.phase === 'countdown') $('tkText').textContent = `${removed} 제외, ${left.length}명이 다시 출발선에 섰습니다`; }, 50);
 }
 function backToSetup() {
-  G.phase = 'idle'; Sound.musicStop(); Sound.crowdStop(); Sound.rainLevel(0); Sound.rotorLevel(0); resetRace(); showOnly('setup'); refreshRoster(true);
+  G.phase = 'idle'; Sound.musicStop(0.6); Sound.crowdStop(); Sound.rainLevel(0); Sound.rotorLevel(0); resetRace(); showOnly('setup'); refreshRoster(true);
 }
+
+/* ---------- music file (kept only in this browser) ---------- */
+const IDB = {
+  db: null,
+  open() { return new Promise((res, rej) => { if (IDB.db) { res(IDB.db); return; } try { const rq = indexedDB.open('luckyrace', 1); rq.onupgradeneeded = () => rq.result.createObjectStore('kv'); rq.onsuccess = () => { IDB.db = rq.result; res(rq.result); }; rq.onerror = () => rej(rq.error); } catch (e) { rej(e); } }); },
+  run(mode, fn) { return IDB.open().then((db) => new Promise((res) => { try { const tx = db.transaction('kv', mode), rq = fn(tx.objectStore('kv')); tx.oncomplete = () => res(mode === 'readonly' ? (rq && rq.result) || null : true); tx.onerror = () => res(mode === 'readonly' ? null : false); } catch (e) { res(mode === 'readonly' ? null : false); } })).catch(() => (mode === 'readonly' ? null : false)); },
+  get(k) { return IDB.run('readonly', (st) => st.get(k)); },
+  set(k, v) { return IDB.run('readwrite', (st) => st.put(v, k)); },
+  del(k) { return IDB.run('readwrite', (st) => st.delete(k)); },
+};
+let TRACK = null, previewOn = false;
+function fmtDur(d) { const m = Math.floor(d / 60), s = Math.round(d % 60); return `${m}:${String(s).padStart(2, '0')}`; }
+function showTrack(name, dur) {
+  $('trackName').textContent = name ? (dur ? `${name} (${fmtDur(dur)})` : name) : '기본 음악 (자체 제작 록 비트)';
+  $('offsetWrap').hidden = !name; $('fOffset').value = String(S.musicOffset || 0);
+}
+function stopPreview() { if (previewOn) { previewOn = false; Sound.musicStop(0.3); $('btnTrackPlay').textContent = '미리 듣기'; } }
 
 /* ---------- HUD ---------- */
 function hudTick(dtr) {
@@ -2154,7 +2302,27 @@ function bind() {
   const onInput = () => { clearTimeout(tmr); tmr = setTimeout(() => { readForm(); saveSettings(); refreshRoster(false); }, 180); };
   ['fTitle', 'fList', 'fPrize1', 'fPrize2', 'fPrize3'].forEach((id) => $(id).addEventListener('input', onInput));
   ['fShowTk', 'fSound', 'fMusic'].forEach((id) => $(id).addEventListener('change', onInput));
-  $('btnStart').addEventListener('click', startFromSetup);
+  $('btnStart').addEventListener('click', () => { stopPreview(); startFromSetup(); });
+  $('fTrack').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0]; if (!file) return;
+    const msg = $('trackMsg'); msg.textContent = '불러오는 중...'; stopPreview();
+    try {
+      const ab = await file.arrayBuffer(), raw = ab.slice(0);
+      const dur = await Sound.loadTrack(ab);
+      TRACK = { name: file.name.replace(/\.[^.]+$/, '').slice(0, 40), raw };
+      showTrack(TRACK.name, dur); msg.textContent = '';
+      IDB.set('track', { name: TRACK.name, buf: raw.slice(0) }).then((ok) => { if (!ok) msg.textContent = '이 브라우저에는 저장되지 않아 다음에 다시 골라야 합니다.'; });
+    } catch (err) { msg.textContent = '이 파일은 재생할 수 없는 형식입니다. MP3나 M4A 파일을 골라 주세요.'; }
+    e.target.value = '';
+  });
+  $('btnTrackClear').addEventListener('click', () => { stopPreview(); TRACK = null; Sound.clearTrack(); IDB.del('track'); showTrack(null); $('trackMsg').textContent = ''; });
+  $('fOffset').addEventListener('input', () => { S.musicOffset = clamp(parseInt($('fOffset').value || '0', 10) || 0, 0, 900); saveSettings(); });
+  $('btnTrackPlay').addEventListener('click', async () => {
+    if (previewOn) { stopPreview(); return; }
+    Sound.init(); Sound.setEnabled(true); Sound.setMusic(true);
+    if (TRACK && !Sound.hasTrack()) { try { await Sound.loadTrack(TRACK.raw.slice(0)); } catch (e) { $('trackMsg').textContent = '이 파일은 재생할 수 없는 형식입니다.'; return; } }
+    previewOn = true; $('btnTrackPlay').textContent = '정지'; Sound.musicStart({ offset: S.musicOffset });
+  });
   $('btnLog').addEventListener('click', () => openLog('setup'));
   $('btnLog2').addEventListener('click', () => openLog('result'));
   $('btnLogClose').addEventListener('click', () => showOnly(logReturn));
@@ -2203,6 +2371,7 @@ function frame(now) {
 }
 function boot() {
   G.settings = S;
+  IDB.get('track').then((v) => { if (v && v.buf && !TRACK) { TRACK = { name: v.name, raw: v.buf }; showTrack(v.name); } });
   try { $('hero').style.backgroundImage = `url("${ART_SRC.keyart}")`; $('trophyImg').src = ART_SRC.trophy; $('trophyImg').hidden = false; } catch (e) {}
   fillForm(); bind();
   refreshRoster(true);
