@@ -208,7 +208,7 @@ td.num{font-family:var(--f-num);text-align:right;font-variant-numeric:tabular-nu
       </div>
     </header>
     <div class="hero-sub">
-      <p class="sub">허들, 지뢰밭, 바위산, 절벽 레펠, 헬기, 낙하산, 탱크 포격 지대, TNT 다리를 지나 경기장 결승선까지. 추첨권이 많을수록 1등 확률이 높아지고, 결승선을 가장 먼저 밟은 사람이 상품을 가져갑니다.</p>
+      <p class="sub">허들, 지뢰밭, 진흙탕, 암벽 등반, 절벽 레펠, 헬기, 자유낙하, 자동차 경주, 탱크 포격 지대, TNT 다리를 지나 경기장 결승선까지. 추첨권이 많을수록 1등 확률이 높아지고, 결승선을 가장 먼저 밟은 사람이 상품을 가져갑니다.</p>
     </div>
     <div class="cols">
       <div class="form">
@@ -446,6 +446,8 @@ const Sound = (() => {
     thud() { tone({ f: 120, f2: 45, dur: 0.25, vol: 0.45 }); noise({ dur: 0.2, vol: 0.3, f: 500 }); },
     rumble() { noise({ dur: 1.0, vol: 0.4, f: 220, f2: 90, attack: 0.15 }); },
     distant() { noise({ dur: 1.2, vol: 0.18, f: 260, f2: 60, attack: 0.03 }); },
+    skid() { noise({ dur: 0.9, vol: 0.35, type: 'bandpass', f: 2600, f2: 1300, q: 4, attack: 0.02 }); tone({ type: 'sawtooth', f: 900, f2: 500, dur: 0.6, vol: 0.03 }); },
+    whoosh() { noise({ dur: 1.8, vol: 0.4, type: 'bandpass', f: 500, f2: 2400, q: 0.8, attack: 0.25 }); },
     plane() { noise({ dur: 2.2, vol: 0.22, f: 260, f2: 520, attack: 0.6 }); tone({ type: 'sawtooth', f: 70, f2: 95, dur: 2.0, vol: 0.05, attack: 0.5 }); },
     scope() { tone({ type: 'square', f: 2400, dur: 0.04, vol: 0.06 }); tone({ type: 'square', f: 1800, dur: 0.04, vol: 0.06, t: 0.08 }); tone({ f: 600, f2: 1800, dur: 0.8, vol: 0.04, attack: 0.3 }); },
     sniper() { noise({ dur: 0.18, vol: 0.9, type: 'highpass', f: 1200, attack: 0.001 }); tone({ f: 180, f2: 60, dur: 0.3, vol: 0.4 }); noise({ t: 0.08, dur: 1.2, vol: 0.14, f: 900, f2: 200, attack: 0.05 }); },
@@ -484,6 +486,17 @@ const Sound = (() => {
       s.connect(fl); fl.connect(am); am.connect(g); g.connect(sfxBus); s.start(); lfo.start(); rotor = { s, g, lfo };
     }
     if (rotor) rotor.g.gain.setTargetAtTime(Math.max(0.0001, v), now(), 0.5);
+  }
+  let engine = null;
+  function engineLevel(v) {
+    if (!ac) return;
+    if (!engine && v > 0) {
+      const o1 = ac.createOscillator(), o2 = ac.createOscillator(), fl = ac.createBiquadFilter(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+      o1.type = 'sawtooth'; o2.type = 'sawtooth'; o1.frequency.value = 64; o2.frequency.value = 96; fl.type = 'lowpass'; fl.frequency.value = 760; g.gain.value = 0.0001;
+      lfo.frequency.value = 6.5; lg.gain.value = 9; lfo.connect(lg); lg.connect(o1.frequency); lg.connect(o2.frequency);
+      o1.connect(fl); o2.connect(fl); fl.connect(g); g.connect(sfxBus); o1.start(); o2.start(); lfo.start(); engine = { g };
+    }
+    if (engine) engine.g.gain.setTargetAtTime(Math.max(0.0001, v), now(), 0.35);
   }
   function crowdStop() { if (!crowd) return; crowdLevel(0.0001, 0.6); const c = crowd; crowd = null; setTimeout(() => { try { c.s.stop(); } catch (e) {} }, 1500); }
   /* music: an original driving rock loop (Em C G D), or the viewer's own audio file */
@@ -537,7 +550,7 @@ const Sound = (() => {
   function safe(fn) { return (...a) => { if (ac && enabled) { try { fn(...a); } catch (e) {} } }; }
   const sfx = {}; Object.keys(fx).forEach((k) => { sfx[k] = safe(fx[k]); });
   return {
-    init, sfx, crowdStart, crowdLevel, crowdStop, rainLevel, rotorLevel,
+    init, sfx, crowdStart, crowdLevel, crowdStop, rainLevel, rotorLevel, engineLevel,
     setIntensity(n) { intensity = n; },
     loadTrack(ab) { init(); if (!ac) return Promise.reject(new Error('no audio')); return new Promise((res, rej) => ac.decodeAudioData(ab, (b) => { trackBuf = b; res(b.duration); }, rej)); },
     clearTrack() { trackStop(0.2); trackBuf = null; },
@@ -584,15 +597,16 @@ const GROUND = 250;       // valley floor level (world y, down is positive)
 const BOTTOM = GROUND + 2200;
 
 const STAGES = [
-  { key: 'hurdle', no: 'STAGE 1', short: '허들', title: '장애물 달리기', sub: '허들을 넘어 힘차게 출발합니다', share: 0.09, mode: 'run', color: '#ffffff', icon: 'flag', ev: { trip: 3, bomb: 1, bonus: 1 } },
-  { key: 'mine', no: 'STAGE 2', short: '지뢰밭', title: '지뢰밭', sub: '한 발 한 발 조심하세요', share: 0.10, mode: 'run', color: '#ff7a4a', icon: 'mine', ev: { mine: 6, lightning: 1, bomb: 2, bonus: 1 } },
-  { key: 'mud', no: 'STAGE 3', short: '진흙탕', title: '폭풍우 진흙탕', sub: '비가 쏟아집니다. 진흙에 빠지면 끝장', share: 0.08, mode: 'mud', color: '#c8955a', icon: 'mud', ev: { mudslip: 4, stuck: 3, lightning: 2, bomb: 1, bonus: 1 } },
-  { key: 'climb', no: 'STAGE 4', short: '등산', title: '바위산 등반', sub: '가파른 바위산, 낙석과 번개 주의', share: 0.13, mode: 'climb', color: '#bfeedd', icon: 'climb', ev: { rock: 4, lightning: 3, bonus: 1 } },
-  { key: 'rappel', no: 'STAGE 5', short: '레펠', title: '절벽 레펠', sub: '로프 하나에 몸을 맡기고 하강합니다', share: 0.09, mode: 'rappel', color: '#ffd27a', icon: 'rope', ev: { snap: 5 } },
-  { key: 'heli', no: 'STAGE 6', short: '헬기', title: '헬기 탑승', sub: '협곡을 건너는 헬기, 미사일 경보', share: 0.10, mode: 'heli', color: '#8fe9ff', icon: 'heli', ev: { missile: 5 } },
-  { key: 'chute', no: 'STAGE 7', short: '낙하산', title: '낙하산 강하', sub: '헬기에서 뛰어내립니다', share: 0.08, mode: 'chute', color: '#b28dff', icon: 'chute', ev: { missile: 3 } },
-  { key: 'tank', no: 'STAGE 8', short: '포격지대', title: '탱크 포격 지대', sub: '포탄이 쏟아집니다. 엎드려!', share: 0.12, mode: 'run', color: '#9fd36a', icon: 'tank', ev: { shell: 5, mine: 2, lightning: 1, bomb: 4, bonus: 1 } },
-  { key: 'bridge', no: 'STAGE 9', short: 'TNT다리', title: 'TNT 흔들다리', sub: '다이너마이트가 깔린 다리를 건넙니다', share: 0.07, mode: 'run', color: '#ff3d6e', icon: 'tnt', ev: { tnt: 6, lightning: 1, bomb: 2 } },
+  { key: 'hurdle', no: 'STAGE 1', short: '허들', title: '장애물 달리기', sub: '허들을 넘어 힘차게 출발합니다', share: 0.08, mode: 'run', color: '#ffffff', icon: 'flag', ev: { trip: 3, bomb: 1, bonus: 1 } },
+  { key: 'mine', no: 'STAGE 2', short: '지뢰밭', title: '지뢰밭', sub: '한 발 한 발 조심하세요', share: 0.09, mode: 'run', color: '#ff7a4a', icon: 'mine', ev: { mine: 6, lightning: 1, bomb: 2, bonus: 1 } },
+  { key: 'mud', no: 'STAGE 3', short: '진흙탕', title: '폭풍우 진흙탕', sub: '비가 쏟아집니다. 진흙에 빠지면 끝장', share: 0.07, mode: 'mud', color: '#c8955a', icon: 'mud', ev: { mudslip: 4, stuck: 3, lightning: 2, bomb: 1, bonus: 1 } },
+  { key: 'climb', no: 'STAGE 4', short: '등산', title: '바위산 등반', sub: '비탈을 오르고 수직 암벽을 탑니다', share: 0.12, mode: 'climb', color: '#bfeedd', icon: 'climb', ev: { rock: 4, lightning: 3, bonus: 1 } },
+  { key: 'rappel', no: 'STAGE 5', short: '레펠', title: '절벽 레펠', sub: '로프 하나에 몸을 맡기고 하강합니다', share: 0.08, mode: 'rappel', color: '#ffd27a', icon: 'rope', ev: { snap: 5 } },
+  { key: 'heli', no: 'STAGE 6', short: '헬기', title: '헬기 탑승', sub: '협곡을 건너는 헬기, 미사일 경보', share: 0.09, mode: 'heli', color: '#8fe9ff', icon: 'heli', ev: { missile: 5 } },
+  { key: 'chute', no: 'STAGE 7', short: '낙하산', title: '자유낙하', sub: '헬기에서 뛰어내립니다', share: 0.08, mode: 'chute', color: '#b28dff', icon: 'chute', ev: { missile: 3 } },
+  { key: 'car', no: 'STAGE 8', short: '카레이스', title: '자동차 경주', sub: '전원 카트 탑승! 고속도로 질주', share: 0.08, mode: 'car', color: '#ff5a5a', icon: 'car', ev: { spin: 5, bomb: 1, bonus: 1 } },
+  { key: 'tank', no: 'STAGE 9', short: '포격지대', title: '탱크 포격 지대', sub: '포탄이 쏟아집니다. 엎드려!', share: 0.11, mode: 'run', color: '#9fd36a', icon: 'tank', ev: { shell: 5, mine: 2, lightning: 1, bomb: 4, bonus: 1 } },
+  { key: 'bridge', no: 'STAGE 10', short: 'TNT다리', title: 'TNT 흔들다리', sub: '다이너마이트가 깔린 다리를 건넙니다', share: 0.06, mode: 'run', color: '#ff3d6e', icon: 'tnt', ev: { tnt: 6, lightning: 1, bomb: 2 } },
   { key: 'final', no: 'FINAL', short: '결승', title: '결승 직선', sub: '경기장으로! 결승선 위에 저격수', share: 0.14, mode: 'run', color: '#ffc83d', icon: 'run', ev: { snipe: 5 } },
 ];
 const SI = {}; STAGES.forEach((st, i) => { SI[st.key] = i; });
@@ -600,17 +614,23 @@ const STAGE_A = [];
 const SEG = [];
 const HURDLES = [], TANKS = [], CRATES = [], TERRAIN = [];
 const DECOR = { mines: [], trees: [], bags: [], craters: [], wires: [], rocks: [] };
-let WALL_X = 0, SUMMIT_Y = 0, FINISH_X = 0, CANYON_L = 0, CANYON_R = 0, CHASM_L = 0, CHASM_R = 0;
+let WALL_FACE = 0, WALL_X = 0, SUMMIT_Y = 0, FINISH_X = 0, CANYON_L = 0, CANYON_R = 0, CHASM_L = 0, CHASM_R = 0;
 
 function buildCourse() {
   const defs = [
     (u, x0, y0) => [x0 + 1500 * u, y0],
     (u, x0, y0) => [x0 + 1400 * u, y0],
     (u, x0, y0) => [x0 + 720 * u, y0 + Math.sin(Math.PI * u) * 26],
-    (u, x0, y0) => [x0 + 1100 * u, y0 - 750 * smooth(u) + Math.sin(u * Math.PI * 5) * 18 * Math.sin(Math.PI * u)],
+    (u, x0, y0) => {
+      if (u < 0.55) { const v = u / 0.55; return [x0 + 700 * v, y0 - 420 * smooth(v) + Math.sin(v * Math.PI * 4) * 12 * Math.sin(Math.PI * v)]; }
+      const v = (u - 0.55) / 0.45;
+      if (v < 0.9) return [x0 + 700 + 32 * smooth(v / 0.1), y0 - 420 - 480 * (v / 0.9)];
+      const w = (v - 0.9) / 0.1; return [x0 + 732 + 60 * smooth(w), y0 - 900 - 18 * Math.sin(Math.PI * w)];
+    },
     (u, x0, y0) => { if (u < 0.15) return [x0 + 180 * (u / 0.15), y0]; const v = (u - 0.15) / 0.85; return [x0 + 180 + 30 * smooth(v / 0.06), y0 + (GROUND - y0) * v]; },
-    (u, x0, y0) => [x0 + 1800 * u, y0 - 700 * smooth(Math.min(1, u * 3)) + (u > 0.33 ? Math.sin((u - 0.33) * 12) * 24 : 0)],
-    (u, x0, y0) => [x0 + 760 * u, y0 + (GROUND - y0) * (0.3 * u * (2 - u) + 0.7 * u)],
+    (u, x0, y0) => [x0 + 1800 * u, y0 - 950 * smooth(Math.min(1, u * 3)) + (u > 0.33 ? Math.sin((u - 0.33) * 12) * 24 : 0)],
+    (u, x0, y0) => [x0 + 760 * u, y0 + (GROUND - y0) * (u < 0.35 ? 0.6 * Math.pow(u / 0.35, 2) : 0.6 + 0.4 * ((u - 0.35) / 0.65))],
+    (u, x0, y0) => [x0 + 3200 * u, y0 + Math.sin(u * Math.PI * 3) * 26 * Math.sin(Math.PI * u)],
     (u, x0, y0) => [x0 + 1600 * u, y0],
     (u, x0, y0) => [x0 + 900 * u, y0 + Math.sin(u * Math.PI) * 26],
     (u, x0, y0) => [x0 + 1300 * u, y0],
@@ -619,7 +639,7 @@ function buildCourse() {
   let x = 0, y = 0, a = 0;
   defs.forEach((f, i) => { const [x1, y1] = f(1, x, y); SEG.push({ f, x0: x, y0: y, x1, y1 }); STAGE_A.push(a); a += STAGES[i].share; x = x1; y = y1; });
   STAGE_A.push(1);
-  WALL_X = SEG[SI.rappel].x0 + 180; SUMMIT_Y = SEG[SI.rappel].y0; FINISH_X = SEG[SI.final].x1;
+  WALL_FACE = SEG[SI.climb].x0 + 760; WALL_X = SEG[SI.rappel].x0 + 180; SUMMIT_Y = SEG[SI.rappel].y0; FINISH_X = SEG[SI.final].x1;
   CANYON_L = SEG[SI.heli].x0 + 330; CANYON_R = SEG[SI.heli].x0 + 1560;
   CHASM_L = SEG[SI.bridge].x0 + 40; CHASM_R = SEG[SI.bridge].x1 - 40;
   const rnd = mulberry32(4242);
@@ -628,13 +648,13 @@ function buildCourse() {
   CRATES.length = 0; [0.18, 0.38, 0.58, 0.78].forEach((u) => { const p = SEG[SI.bridge].f(u, SEG[SI.bridge].x0, SEG[SI.bridge].y0); CRATES.push({ x: p[0], y: p[1], alive: true }); });
   for (const k of Object.keys(DECOR)) DECOR[k].length = 0;
   for (let i = 0; i < 30; i++) DECOR.mines.push({ x: SEG[SI.mine].x0 + 60 + rnd() * (SEG[SI.mine].x1 - SEG[SI.mine].x0 - 120), dz: rnd() * 2 - 1, ph: rnd() * TAU });
-  for (let i = 0; i < 22; i++) { const u = rnd(); const p = SEG[SI.climb].f(u, SEG[SI.climb].x0, SEG[SI.climb].y0); DECOR.trees.push({ x: p[0] + rnd() * 40 - 20, y: p[1] - 14, s: 0.8 + rnd() * 0.6, snow: u > 0.75 }); }
-  for (let i = 0; i < 16; i++) { const xx = CANYON_R + rnd() * (SEG[SI.tank].x0 - CANYON_R); DECOR.trees.push({ x: xx, y: GROUND - 12, s: 0.9 + rnd() * 0.7, snow: false }); }
+  for (let i = 0; i < 18; i++) { const u = rnd() * 0.5; const p = SEG[SI.climb].f(u, SEG[SI.climb].x0, SEG[SI.climb].y0); DECOR.trees.push({ x: p[0] + rnd() * 40 - 20, y: p[1] - 14, s: 0.8 + rnd() * 0.6, snow: u > 0.75 }); }
+  for (let i = 0; i < 12; i++) { const xx = CANYON_R + rnd() * (SEG[SI.car].x0 - CANYON_R); DECOR.trees.push({ x: xx, y: GROUND - 12, s: 0.9 + rnd() * 0.7, snow: false }); }
   for (let i = 0; i < 6; i++) DECOR.trees.push({ x: WALL_X + 120 + rnd() * (CANYON_L - WALL_X - 160), y: GROUND - 12, s: 0.8 + rnd() * 0.5, snow: false });
   for (let i = 0; i < 9; i++) DECOR.bags.push({ x: SEG[SI.tank].x0 + 100 + rnd() * 1400, front: rnd() < 0.5 });
   for (let i = 0; i < 10; i++) DECOR.craters.push({ x: SEG[SI.tank].x0 + rnd() * 1600, dz: rnd() * 2 - 1, r: 18 + rnd() * 22 });
   for (let i = 0; i < 4; i++) DECOR.wires.push({ x: SEG[SI.tank].x0 + 200 + i * 380 + rnd() * 100 });
-  for (let i = 0; i < 10; i++) { const u = rnd(); const p = SEG[SI.climb].f(u, SEG[SI.climb].x0, SEG[SI.climb].y0); DECOR.rocks.push({ x: p[0], y: p[1] + 6, r: 8 + rnd() * 14 }); }
+  for (let i = 0; i < 10; i++) { const u = rnd() * 0.5; const p = SEG[SI.climb].f(u, SEG[SI.climb].x0, SEG[SI.climb].y0); DECOR.rocks.push({ x: p[0], y: p[1] + 6, r: 8 + rnd() * 14 }); }
   buildTerrain();
 }
 
@@ -645,7 +665,13 @@ function pathAt(a) {
   const p = s.f(u, s.x0, s.y0);
   return { x: p[0], y: p[1], i, u };
 }
-function modeAt(i, u) { const m = STAGES[i].mode; return m === 'rappel' && u < 0.15 ? 'run' : m; }
+function modeAt(i, u) {
+  const m = STAGES[i].mode;
+  if (m === 'rappel' && u < 0.15) return 'run';
+  if (m === 'climb' && u >= 0.55) return u < 0.955 ? 'wall' : 'run';
+  if (m === 'chute' && u < 0.35) return 'freefall';
+  return m;
+}
 
 function poly(pts, top, bot, surf, minY, band, kind) {
   const p = new Path2D(); p.moveTo(pts[0][0], pts[0][1]);
@@ -661,10 +687,11 @@ function buildTerrain() {
   poly([[-1600, 0], [1500, 0]], '#9c4630', '#3a1a12', '#ffffff', 0, '#cf6446', 'track');
   poly([[SEG[SI.mine].x0, 0], [SEG[SI.mine].x1, 0]], '#5e4329', '#26180b', '#a1805a', 0, '#7d5c3b', 'dirt');
   poly([[SEG[SI.mud].x0, 0], [SEG[SI.mud].x1, 0]], '#4a3019', '#1f130a', '#7a5532', 0, '#5c3b1f', 'dirt');
-  const m = samples(SI.climb, 0, 1, 60).concat([[WALL_X, SUMMIT_Y], [WALL_X, GROUND + 4]]);
+  const m = samples(SI.climb, 0, 0.55, 40).concat([[WALL_FACE, SEG[SI.climb].y0 - 420], [WALL_FACE, SUMMIT_Y], [WALL_X, SUMMIT_Y], [WALL_X, GROUND + 4]]);
   poly(m, '#5f5c72', '#211e33', '#a9a6c0', SUMMIT_Y, '#7a778f', 'rock');
   poly([[WALL_X, GROUND], [CANYON_L, GROUND]], '#2f6e3a', '#132a18', '#7ccf72', GROUND, '#3f8a4a', 'grass');
-  poly([[CANYON_R, GROUND], [SEG[SI.tank].x0, GROUND]], '#2f6e3a', '#132a18', '#7ccf72', GROUND, '#3f8a4a', 'grass');
+  poly([[CANYON_R, GROUND], [SEG[SI.car].x0, GROUND]], '#2f6e3a', '#132a18', '#7ccf72', GROUND, '#3f8a4a', 'grass');
+  poly(samples(SI.car, 0, 1, 60), '#2c2f38', '#121318', '#e8e8f0', GROUND, '#3c404c', 'road');
   poly([[SEG[SI.tank].x0, GROUND], [CHASM_L, GROUND]], '#474a28', '#1d1f0c', '#8f9455', GROUND, '#5d6136', 'dirt');
   poly([[CHASM_R, GROUND], [FINISH_X + 2400, GROUND]], '#9c4630', '#3a1a12', '#ffffff', GROUND, '#cf6446', 'track');
 }
@@ -683,7 +710,10 @@ function layout() {
   if (!SEG.length) buildCourse();
   buildMinimap();
 }
-const toScreen = (x, y) => [(x - G.cam.x) * G.cam.z + L.cx, (y - G.cam.y) * G.cam.z + L.cy];
+const toScreen = (x, y) => {
+  const r = G.cam.rot || 0, cs = Math.cos(r), sn = Math.sin(r), dx = (x - G.cam.x) * G.cam.z, dy = (y - G.cam.y) * G.cam.z;
+  return [cs * dx - sn * dy + L.cx, sn * dx + cs * dy + L.cy];
+};
 
 /* ---------- backdrop (screen space, parallax) ---------- */
 const HILLS = (() => { const r = mulberry32(77), a = []; for (let i = 0; i < 64; i++) a.push(r()); return a; })();
@@ -774,6 +804,20 @@ function drawWorld(c, vx0, vx1) {
   }
   if (inView(CHASM_L, CHASM_R, vx0, vx1)) { c.fillStyle = '#120d20'; c.fillRect(CHASM_L, GROUND, CHASM_R - CHASM_L, BOTTOM - GROUND); }
   for (const t of DECOR.trees) if (t.x > vx0 - 80 && t.x < vx1 + 80) drawTree(c, t);
+  if (inView(SEG[SI.car].x0 - 100, SEG[SI.car].x1 + 100, vx0, vx1)) {
+    const S = SEG[SI.car];
+    for (let x = S.x0 + 120; x < S.x1; x += 320) {
+      if (x < vx0 - 100 || x > vx1 + 100) continue;
+      const p = S.f((x - S.x0) / (S.x1 - S.x0), S.x0, S.y0), y = p[1] - 24;
+      c.fillStyle = '#5a6070'; c.fillRect(x - 3, y - 170, 6, 170); c.fillRect(x - 3, y - 170, 40, 5);
+      const g = c.createRadialGradient(x + 34, y - 160, 2, x + 34, y - 160, 60); g.addColorStop(0, 'rgba(255,240,190,.75)'); g.addColorStop(1, 'rgba(255,240,190,0)');
+      c.fillStyle = g; c.beginPath(); c.arc(x + 34, y - 160, 60, 0, TAU); c.fill();
+    }
+    c.strokeStyle = '#b8bcc8'; c.lineWidth = 5; c.beginPath();
+    for (let k = 0; k <= 60; k++) { const q = S.f(k / 60, S.x0, S.y0); k ? c.lineTo(q[0], q[1] - 26) : c.moveTo(q[0], q[1] - 26); } c.stroke();
+    c.lineWidth = 3; for (let k = 0; k <= 60; k += 2) { const q = S.f(k / 60, S.x0, S.y0); c.beginPath(); c.moveTo(q[0], q[1] - 26); c.lineTo(q[0], q[1] - 6); c.stroke(); }
+    if (inView(S.x0 - 200, S.x0 + 300, vx0, vx1)) drawArch(c, S.x0 + 30, S.y0, 'RACE', '#ff5a5a');
+  }
   for (const T of TERRAIN) {
     if (!inView(T.x0, T.x1, vx0, vx1)) continue;
     c.fillStyle = T.g; c.fill(T.p);
@@ -783,15 +827,20 @@ function drawWorld(c, vx0, vx1) {
       c.save(); c.setLineDash([26, 18]); c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 2.5;
       for (const off of [22, 44]) { c.save(); c.translate(0, off); c.stroke(T.edge); c.restore(); }
       c.restore();
+    } else if (T.kind === 'road') {
+      c.save(); c.setLineDash([40, 30]); c.lineDashOffset = 0; c.strokeStyle = 'rgba(255,214,90,.85)'; c.lineWidth = 4; c.translate(0, 32); c.stroke(T.edge); c.restore();
+      c.save(); c.setLineDash([22, 22]); c.strokeStyle = '#ff4040'; c.lineWidth = 7; c.translate(0, 2); c.stroke(T.edge); c.restore();
     } else if (T.kind === 'grass' || T.kind === 'dirt' || T.kind === 'rock') {
       c.save(); c.translate(0, 64); c.strokeStyle = 'rgba(0,0,0,.18)'; c.lineWidth = 3; c.stroke(T.edge); c.restore();
     }
     c.strokeStyle = T.surf; c.lineWidth = T.kind === 'track' ? 4 : 7; c.stroke(T.edge);
   }
   // snow cap and rope anchors
-  if (inView(SEG[SI.climb].x0 + 800, WALL_X, vx0, vx1)) {
+  if (inView(WALL_FACE - 60, WALL_X, vx0, vx1)) {
     c.strokeStyle = '#f4f7ff'; c.lineWidth = 14; c.lineCap = 'round'; c.beginPath();
-    samples(SI.climb, 0.78, 1, 20).concat([[WALL_X - 4, SUMMIT_Y]]).forEach((q, k) => (k ? c.lineTo(q[0], q[1] + 2) : c.moveTo(q[0], q[1] + 2))); c.stroke();
+    [[WALL_FACE, SUMMIT_Y], [WALL_X - 4, SUMMIT_Y]].forEach((q, k) => (k ? c.lineTo(q[0], q[1] + 2) : c.moveTo(q[0], q[1] + 2))); c.stroke();
+    c.strokeStyle = 'rgba(30,25,45,.45)'; c.lineWidth = 3; for (let y = SUMMIT_Y + 50; y < SEG[SI.climb].y0 - 440; y += 90) { c.beginPath(); c.moveTo(WALL_FACE + 4, y); c.lineTo(WALL_FACE + 30, y + 26); c.lineTo(WALL_FACE + 12, y + 60); c.stroke(); }
+    c.fillStyle = '#4a4660'; for (let y = SUMMIT_Y + 30; y < SEG[SI.climb].y0 - 430; y += 46) { c.beginPath(); c.ellipse(WALL_FACE + 3, y + (y % 3) * 4, 6, 4, 0, 0, TAU); c.fill(); }
     c.fillStyle = '#c8ccdd'; for (let k = 0; k < 4; k++) c.fillRect(WALL_X - 16 - k * 9, SUMMIT_Y - 16, 4, 16);
     c.fillStyle = '#e8e8f0'; c.fillRect(SEG[SI.rappel].x0 + 40, SUMMIT_Y - 110, 5, 110);
     c.fillStyle = '#ff3d6e'; c.beginPath(); c.moveTo(SEG[SI.rappel].x0 + 45, SUMMIT_Y - 110); c.lineTo(SEG[SI.rappel].x0 + 45 + 52 + Math.sin(G.time * 6) * 4, SUMMIT_Y - 96); c.lineTo(SEG[SI.rappel].x0 + 45, SUMMIT_Y - 80); c.fill();
@@ -930,6 +979,7 @@ function drawRunner(c, x, y, s, r, o) {
   const bob = Math.abs(Math.sin(ph)) * s * 0.09 * run;
   c.translate(0, -bob + (o.dy || 0));
   if (o.flip) c.scale(-1, 1);
+  if (o.sx && o.sx !== 1) c.scale(o.sx, 1);
   c.rotate((o.lean || 0) + (o.spin || 0));
   const sw = Math.sin(ph) * run, lw = Math.max(1.4, s * 0.1);
   c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = col.dark; c.lineWidth = lw;
@@ -1221,6 +1271,7 @@ function explode(x, y, size, debris) {
   emit({ kind: 'ring', x, y, size: 22 * s, grow: 180 * s, flat: 0.42, life: 0.45, color: '#ffd9a0' });
   G.decals.push({ x, y: y + 8, r: 50 * s, life: 9 });
   G.shake = Math.max(G.shake, 0.5 * Math.min(1.4, s)); G.flash = Math.max(G.flash, 0.2 * s);
+  setPunch(x, y - 40, 0.18 * Math.min(1.4, s));
   Sound.sfx.boom();
 }
 function dust(x, y, n) { burst(n || 10, () => ({ kind: 'dust', x: x + rand(-20, 20), y, vx: rand(-90, 90), vy: rand(-90, -10), g: 120, drag: 2, life: rand(0.4, 0.8), size: rand(4, 8), color: '#d9b48c' })); }
@@ -1319,7 +1370,7 @@ const HZ = {
         G.darkT = Math.max(G.darkT, 0.42 * Math.min(1, h.t * 3));
         if (h.t >= 0.75) {
           h.phase = 'strike'; h.t = 0; h.x = r.wx; h.y = r.wy - RS * 0.4; h.bolts = makeBolt(h.x, h.y, h.cx, h.cy + 50);
-          G.flash = 1; G.shake = Math.max(G.shake, 0.5); Sound.sfx.lightning();
+          G.flash = 1; G.shake = Math.max(G.shake, 0.5); Sound.sfx.lightning(); setPunch(h.x, h.y, 0.28);
           if (!r.finished) applyHit(r, 'stun');
           burst(30, () => { const a = rand(0, TAU), sp = rand(160, 520); return { kind: 'spark', x: h.x, y: h.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 140, g: 650, drag: 1.6, life: rand(0.3, 0.7), size: rand(1.5, 3), color: Math.random() < 0.5 ? '#bff4ff' : '#ffffff' }; });
           G.decals.push({ x: h.x, y: r.wy + 8, r: 40, life: 7 }); floatText(h.x, h.y - RS * 0.8, '찌릿!', '#8fe9ff');
@@ -1376,7 +1427,7 @@ HZ.snipe = {
       burst(16, () => { const a = rand(0, TAU), sp = rand(120, 360); return { kind: 'spark', x: h.hx, y: h.hy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 500, life: rand(0.2, 0.45), size: 2, color: Math.random() < 0.5 ? '#ffffff' : '#ffd27a' }; });
       emit({ kind: 'ring', x: h.hx, y: h.hy, size: 6, grow: 60, life: 0.3, color: '#ffffff' });
       floatText(h.hx, h.hy - RS * 0.7, '탕!', '#ff6b6b', 38);
-      G.shake = Math.max(G.shake, 0.25); Sound.sfx.sniper(); say('snipe_hit', [r]);
+      G.shake = Math.max(G.shake, 0.25); Sound.sfx.sniper(); say('snipe_hit', [r]); setPunch(h.hx, h.hy, 0.34);
     }
     if (h.phase === 'shot' && h.t > 0.45) h.dead = true;
   },
@@ -1422,7 +1473,8 @@ function drawVehicle(c, r, o, x, y, s) {
     if (f && f.kind === 'heliHit' && Math.random() < 0.7) emit({ kind: 'smoke', x: x - w * 0.2, y: hy, vx: rand(-60, -20), vy: rand(-30, 10), life: 1, size: 9, color: '#3a3440' });
   } else if (o.vehicle === 'chute') {
     const torn = f && f.kind === 'chuteHit' && f.t < 0.7, reserve = f && f.kind === 'chuteHit' && f.t >= 0.7;
-    const R = reserve ? s * 0.8 : s * 1.3, cy = y - s * (reserve ? 1.55 : 1.95), sw = Math.sin(G.time * 1.5 + r.dz * 6) * 0.1;
+    const pu = pathAt(r.a), open = pu.i === SI.chute ? clamp((pu.u - 0.35) / 0.06, 0.2, 1) : 1;
+    const R = (reserve ? s * 0.8 : s * 1.3) * easeOut(open), cy = y - s * (reserve ? 1.55 : 1.95), sw = Math.sin(G.time * 1.5 + r.dz * 6) * 0.1;
     c.save(); c.translate(x, y - s * 0.4); c.rotate(sw); c.translate(-x, -(y - s * 0.4));
     c.strokeStyle = 'rgba(240,240,250,.75)'; c.lineWidth = 1.2;
     [-1, -0.5, 0.5, 1].forEach((k) => { c.beginPath(); c.moveTo(x + k * R * 0.92, cy); c.lineTo(x + k * s * 0.18, y - s * 0.38); c.stroke(); });
@@ -1446,14 +1498,17 @@ function drawVehicle(c, r, o, x, y, s) {
 
 }
 
-function drawRide(c, kind, x, gy, s) {
+function drawRide(c, kind, x, gy, s, sxs, nitro) {
   const im = ART[kind], w = s * (kind === 'car' ? 2.7 : 2.3), bounce = Math.sin(G.time * 28) * 1.2;
+  c.save(); c.translate(x, 0); c.scale(sxs || 1, 1); c.translate(-x, 0);
   if (artOK(kind)) { const h = w * im.naturalHeight / im.naturalWidth; c.drawImage(im, x - w * (kind === 'car' ? 0.43 : 0.28), gy - h + 6 + bounce, w, h); }
   else if (kind === 'car') { c.fillStyle = '#e8322f'; rr(c, x - w * 0.45, gy - s * 0.75, w * 0.9, s * 0.5, s * 0.2); c.fill(); c.fillStyle = '#222'; [-0.3, 0.3].forEach((k) => { c.beginPath(); c.arc(x + k * w, gy - s * 0.18, s * 0.22, 0, TAU); c.fill(); }); }
   else { c.strokeStyle = '#26c2b6'; c.lineWidth = 4; [-0.3, 0.3].forEach((k) => { c.beginPath(); c.arc(x + k * w, gy - s * 0.3, s * 0.3, 0, TAU); c.stroke(); }); c.beginPath(); c.moveTo(x - 0.3 * w, gy - s * 0.3); c.lineTo(x, gy - s * 0.75); c.lineTo(x + 0.3 * w, gy - s * 0.3); c.stroke(); }
   if (Math.random() < 0.5) emit({ kind: 'streak', x: x - w * 0.6 - rand(0, s), y: gy - rand(s * 0.2, s * 1.2), vx: -420, life: 0.22, size: 2, len: s * 1.6, color: '#fff3c0' });
   if (kind === 'car' && Math.random() < 0.6) emit({ kind: 'smoke', x: x - w * 0.5, y: gy - s * 0.3, vx: -rand(60, 140), vy: -rand(10, 40), life: rand(0.5, 0.9), size: 7, color: '#9a9aa6' });
   if (kind === 'bike' && Math.random() < 0.3) emit({ kind: 'dust', x: x - w * 0.35, y: gy + 2, vx: -rand(40, 90), vy: -rand(10, 30), life: 0.4, size: 4, color: '#e9c4a0' });
+  c.restore();
+  if (nitro) { for (let k = 0; k < 2; k++) emit({ kind: 'flame', x: x - w * 0.5, y: gy - s * 0.35 + rand(-4, 4), vx: -rand(260, 420), vy: rand(-20, 20), life: rand(0.18, 0.32), size: s * 0.26 }); }
 }
 
 /* ---------- items, decals, racers, tags ---------- */
@@ -1487,7 +1542,7 @@ function drawRacers(c, vx0, vx1) {
     if (o.vehicle === 'bike') drawRide(c, 'bike', gx, r.wy, s);
     drawVehicle(c, r, o, gx, r.wy + (o.dy || 0), s);
     drawRunner(c, gx, r.wy - s * 0.45, s, r, o);
-    if (o.vehicle === 'car') drawRide(c, 'car', gx, r.wy, s);
+    if (o.vehicle === 'car') drawRide(c, 'car', gx, r.wy, s, o.sx, o.nitro);
   }
 }
 function drawTags(c) {
@@ -1515,9 +1570,10 @@ function render() {
   drawBackdrop(c);
   let sx = 0, sy = 0;
   if (G.shake > 0 && !REDUCED) { sx = rand(-1, 1) * G.shake * 14; sy = rand(-1, 1) * G.shake * 10; }
-  const world = () => c.setTransform(DPR * z, 0, 0, DPR * z, DPR * (L.cx - G.cam.x * z + sx), DPR * (L.cy - G.cam.y * z + sy));
+  const rot = G.cam.rot || 0, cs = Math.cos(rot), sn = Math.sin(rot);
+  const world = () => c.setTransform(DPR * z * cs, DPR * z * sn, -DPR * z * sn, DPR * z * cs, DPR * (L.cx + sx - z * (cs * G.cam.x - sn * G.cam.y)), DPR * (L.cy + sy - z * (sn * G.cam.x + cs * G.cam.y)));
   world();
-  const vx0 = G.cam.x - L.cx / z - 120, vx1 = G.cam.x + (W - L.cx) / z + 120;
+  const vx0 = G.cam.x - L.cx / z - 220, vx1 = G.cam.x + (W - L.cx) / z + 220;
   drawWorld(c, vx0, vx1);
   drawDecals(c);
   drawItems(c, vx0, vx1);
@@ -1533,10 +1589,25 @@ function render() {
   if (G.flash > 0) { c.fillStyle = `rgba(255,245,225,${G.flash * (REDUCED ? 0.18 : 0.6)})`; c.fillRect(0, 0, W, H); }
   if (!L.vig) { L.vig = c.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.78); L.vig.addColorStop(0, 'rgba(0,0,0,0)'); L.vig.addColorStop(1, 'rgba(0,0,8,.5)'); }
   c.fillStyle = L.vig; c.fillRect(0, 0, W, H);
+  drawSpeedLines(c);
   drawStageBanner(c);
   drawMinimap(c);
   if (G.slow > 0.01) drawPhotoFinish(c);
   if (G.phase === 'countdown' || G.goT > 0) drawCountdown(c);
+}
+function drawSpeedLines(c) {
+  if (!G.speedFx || REDUCED) return;
+  const hz = G.speedFx === 'h';
+  c.save(); c.strokeStyle = '#ffffff'; c.lineCap = 'round';
+  for (let i = 0; i < 28; i++) {
+    const seed = (i * 7919) % 1000 / 1000, seed2 = (i * 104729) % 997 / 997, ph = (G.time * (hz ? 2.4 : 2.0) + seed) % 1, len = 90 + seed2 * 180;
+    c.globalAlpha = 0.18 + (i % 3) * 0.1; c.lineWidth = 1.5 + (i % 2);
+    c.beginPath();
+    if (hz) { const y = 80 + seed2 * (L.bot - 90), x = W + 200 - ph * (W + 600); c.moveTo(x, y); c.lineTo(x + len, y); }
+    else { const x = L.board + seed2 * (W - L.board), y = H + 200 - ph * (H + 600); c.moveTo(x, y); c.lineTo(x, y + len); }
+    c.stroke();
+  }
+  c.restore();
 }
 function drawStageBanner(c) {
   const cc = G.chapCard; if (!cc || cc.t < 0) return;
@@ -1594,8 +1665,8 @@ const G = {
   lead: 0, leaderId: -1, lastLeadMsg: -9, flags: {}, top5: [], finishWait: 0, rankTimer: 0,
   chapter: -1, chapCard: null, chapSub: '', snaps: [], stats: {}, beats: [], narr: [], posTimer: 0,
 };
-const EV = ['mine', 'mud', 'bomb', 'missile', 'shell', 'tnt', 'fall', 'lightning', 'sniper', 'bonus'];
-const EV_GROUP = { bomb: 'bomb', snipe: 'sniper', mudslip: 'mud', stuck: 'mud', trip: 'fall', rock: 'fall', snap: 'fall', mine: 'mine', missile: 'missile', shell: 'shell', tnt: 'tnt', lightning: 'lightning', bonus: 'bonus' };
+const EV = ['mine', 'mud', 'bomb', 'missile', 'crash', 'shell', 'tnt', 'fall', 'lightning', 'sniper', 'bonus'];
+const EV_GROUP = { spin: 'crash', bomb: 'bomb', snipe: 'sniper', mudslip: 'mud', stuck: 'mud', trip: 'fall', rock: 'fall', snap: 'fall', mine: 'mine', missile: 'missile', shell: 'shell', tnt: 'tnt', lightning: 'lightning', bonus: 'bonus' };
 const GAP = { normal: 1.4, many: 1.0, chaos: 0.62 };
 const BASE_GAP = 1.05;
 
@@ -1652,7 +1723,8 @@ function canTarget(r, type, scripted) {
   if (type === 'snap' && (s.mode !== 'rappel' || s.u > 0.78)) return false;
   if (type === 'missile' && (!(s.mode === 'heli' || s.mode === 'chute') || s.u > 0.8 || (s.mode === 'heli' && s.u < 0.2))) return false;
   if ((type === 'rock' || type === 'tnt') && s.u > 0.85) return false;
-  if (type === 'bomb' && (!(s.mode === 'run' || s.mode === 'mud' || s.mode === 'climb') || s.u > 0.85 || G.hz.filter((h) => h.type === 'bomb').length >= 2)) return false;
+  if (type === 'spin' && (s.mode !== 'car' || s.u < 0.08 || s.u > 0.85)) return false;
+  if (type === 'bomb' && (!(s.mode === 'run' || s.mode === 'mud' || s.mode === 'climb' || s.mode === 'car') || s.u > 0.85 || G.hz.filter((h) => h.type === 'bomb').length >= 2)) return false;
   if ((type === 'mudslip' || type === 'stuck') && (s.mode !== 'mud' || s.u < 0.08 || s.u > 0.82)) return false;
   if (type === 'bonus' && (s.mode === 'rappel' || G.items.some((it) => it.id === r.id) || r.a + 1.6 / r.T > STAGE_A[s.i + 1] - 0.004)) return false;
   return true;
@@ -1684,6 +1756,7 @@ function applyHit(r, kind, o = {}) {
     trip: { mult: 0, dur: 1.0 },
     mudslip: { mult: 0, dur: 1.35 },
     sniped: { mult: 0, dur: 0.8 },
+    spin: { mult: 0.2, dur: 1.1 },
     stuck: { mult: 0.15, dur: 1.5 },
     boost: { mult: 2.2, dur: 1.8 },
   }[kind];
@@ -1695,6 +1768,7 @@ function triggerEvent(type, r) {
   switch (type) {
     case 'trip': applyHit(r, 'trip'); dust(r.wx, r.wy + 8, 10); floatText(r.wx, r.wy - RS, '꽈당!', '#ffe08a'); Sound.sfx.thud(); say('trip', [r]); break;
     case 'mine': G.hz.push({ type, r, t: 0 }); Sound.sfx.minebeep(); say('mine', [r]); break;
+    case 'spin': applyHit(r, 'spin'); burst(18, () => ({ kind: 'smoke', x: r.wx + rand(-30, 30), y: r.wy + rand(-6, 6), vx: rand(-60, 60), vy: rand(-50, -10), life: rand(0.8, 1.4), size: rand(10, 18), color: '#c9cbd4' })); floatText(r.wx, r.wy - RS * 1.3, '끼이익!', '#ffb3b3'); Sound.sfx.skid(); say('spin', [r]); break;
     case 'bomb': G.hz.push({ type, r, t: 0, px: r.wx - 1150, py: r.wy - 400, dropped: false, boomed: false }); Sound.sfx.plane(); say('bomb', [r]); break;
     case 'snipe': G.hz.push({ type, r, t: 0, phase: 'aim' }); Sound.sfx.scope(); say('snipe_aim', [r]); break;
     case 'mudslip': applyHit(r, 'mudslip'); r.mud = 1; mudSplash(r.wx, r.wy, 30); floatText(r.wx, r.wy - RS, '철퍽!', '#d9a066'); Sound.sfx.splash(); say('mudslip', [r]); break;
@@ -1725,11 +1799,12 @@ function mudSplash(x, y, n) {
 function pickBonus(r, it) {
   G.items.splice(G.items.indexOf(it), 1);
   applyHit(r, 'boost');
-  r.ride = Math.random() < 0.5 ? 'car' : 'bike';
+  r.ride = r.mode === 'car' ? 'car' : Math.random() < 0.5 ? 'car' : 'bike';
   burst(24, () => { const a = rand(0, TAU), sp = rand(80, 320); return { kind: 'star', x: r.wx, y: r.wy - RS * 0.5, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 2.5, life: rand(0.5, 0.9), size: rand(4, 8), color: Math.random() < 0.5 ? '#ffd24a' : '#fff3b0' }; });
-  floatText(r.wx, r.wy - RS * 1.3, r.ride === 'car' ? '부릉부릉!' : '씽씽!', '#ffc83d');
+  const nitro = r.mode === 'car';
+  floatText(r.wx, r.wy - RS * 1.3, nitro ? '니트로!' : r.ride === 'car' ? '부릉부릉!' : '씽씽!', '#ffc83d');
   Sound.sfx.bonus(); if (r.ride === 'car') Sound.sfx.vroom(); else Sound.sfx.bell();
-  say(r.ride === 'car' ? 'ride_car' : 'ride_bike', [r]);
+  say(nitro ? 'nitro' : r.ride === 'car' ? 'ride_car' : 'ride_bike', [r]);
 }
 
 /* ---------- per-frame race simulation ---------- */
@@ -1801,11 +1876,22 @@ function raceUpdate(dt) {
   if (G.flags.photo && w.finished && t - w.finishT > 0.35) G.tsT = 1;
 }
 
+function setPunch(x, y, amt) {
+  if (!(G.phase === 'race' || G.phase === 'finish') || REDUCED) return;
+  const [sx, sy] = toScreen(x, y);
+  if (sx < L.board || sx > W || sy < 60 || sy > L.bot) return;
+  if (G.punch && G.punch.t < G.punch.dur * 0.6) return;
+  G.punch = { x, y, t: 0, dur: 0.95, amt: amt || 0.22, rot: rand(-0.025, 0.025) };
+}
 function updateCamera(dtr) {
   const viewW = W - L.board, viewH = L.bot - 70;
-  let tx, ty, tz;
-  if (G.phase === 'idle' || G.phase === 'countdown') { tz = clamp(Math.min(viewW / 1100, viewH / 520), 0.45, 1.2); tx = 330; ty = -40 - viewH * 0.16 / tz; }
-  else {
+  let tx, ty, tz, trot = 0, follow = 2.6;
+  G.speedFx = null;
+  if (G.phase === 'idle') { tz = clamp(Math.min(viewW / 1100, viewH / 520), 0.45, 1.2); tx = 330; ty = -40 - viewH * 0.16 / tz; }
+  else if (G.phase === 'countdown') {
+    let ax = 0, ay = 0; G.racers.forEach((r) => { ax += r.wx; ay += r.wy; }); ax /= G.racers.length; ay /= G.racers.length;
+    tz = clamp(Math.min(viewW / 520, viewH / 300), 0.8, 1.6); tx = ax + 40; ty = ay - 70; follow = 1.6;
+  } else {
     const list = G.racers.slice().sort((a, b) => b.a - a.a), kN = Math.max(1, Math.min(list.length - 1, Math.ceil(list.length * 0.5)));
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
     for (let i = 0; i <= kN && i < list.length; i++) {
@@ -1815,14 +1901,25 @@ function updateCamera(dtr) {
     const span = Math.min(x1 - x0, 1600); x0 = x1 - span;
     tz = clamp(Math.min(viewW * 0.86 / (span + 460), viewH * 0.8 / (y1 - y0 + 260)), 0.36, 1.3);
     tx = (x0 + x1) / 2 + 60; ty = (y0 + y1) / 2 - viewH * 0.14 / tz;
+    const lm = list[0].mode;
+    if (lm === 'wall' || lm === 'climb') ty -= viewH * 0.16 / tz;
+    if (lm === 'freefall' || lm === 'rappel' || lm === 'chute') { ty += viewH * 0.22 / tz; follow = 4.2; }
+    if (lm === 'freefall') G.speedFx = 'v';
+    if (lm === 'car') { tz *= 0.85; tx += 240 / tz; trot = Math.sin(G.time * 1.4) * 0.03; follow = 3.4; G.speedFx = 'h'; G.shake = Math.max(G.shake, 0.06); }
+    if (G.punch) {
+      const p = G.punch, q = Math.sin(Math.PI * clamp(p.t / p.dur, 0, 1));
+      tz *= 1 + p.amt * q; tx = lerp(tx, p.x, 0.55 * q); ty = lerp(ty, p.y, 0.55 * q); trot += p.rot * q; follow = Math.max(follow, 5);
+    }
     if (G.tsT < 1 && !REDUCED) {
       const top = G.order.slice(0, Math.min(3, G.order.length)).map((i) => G.racers[i]);
       let a0 = 1e9, a1 = FINISH_X; top.forEach((r) => { a0 = Math.min(a0, r.wx); a1 = Math.max(a1, r.wx); });
-      tz = clamp(viewW * 0.8 / (a1 - a0 + 380), 0.5, 1.35); tx = (a0 + a1) / 2; ty = GROUND - 100;
+      tz = clamp(viewW * 0.8 / (a1 - a0 + 380), 0.5, 1.35); tx = (a0 + a1) / 2; ty = GROUND - 100; trot = 0;
     }
   }
-  const k = 1 - Math.exp(-dtr * 2.6);
-  G.cam.z = lerp(G.cam.z, tz, k); G.cam.x = lerp(G.cam.x, tx, k); G.cam.y = lerp(G.cam.y, ty, k);
+  if (G.punch) { G.punch.t += dtr; if (G.punch.t > G.punch.dur) G.punch = null; }
+  if (REDUCED) trot = 0;
+  const k = 1 - Math.exp(-dtr * follow);
+  G.cam.z = lerp(G.cam.z, tz, k); G.cam.x = lerp(G.cam.x, tx, k); G.cam.y = lerp(G.cam.y, ty, k); G.cam.rot = lerp(G.cam.rot || 0, trot, k);
 }
 
 function update(dtr) {
@@ -1848,12 +1945,18 @@ function update(dtr) {
     if (r.mode === 'rappel') { tox = 6 + r.dz * 14; toy = d * 70; }
     else if (r.mode === 'heli') { tox = d * 160; toy = d * 120; }
     else if (r.mode === 'chute') { tox = d * 130; toy = d * 90; }
+    else if (r.mode === 'freefall') { tox = d * 160; toy = d * 120; }
+    else if (r.mode === 'wall') { tox = -6 - r.dz * 12; toy = d * 90; }
+    else if (r.mode === 'car') { tox = d * 70; toy = d * 30; }
     else if (!racing) { const n = G.racers.length, row = r.id % 3; tox = -18 - Math.floor(r.id / 3) * Math.min(70, 360 / Math.max(1, Math.ceil(n / 3))) - row * 12; toy = (row - 1) * 16; }
     r.ox = lerp(r.ox, tox, kk); r.oy = lerp(r.oy, toy, kk); r.sc = 0.86 + 0.2 * r.dz;
     r.wx = p.x + r.ox; r.wy = p.y + r.oy;
     const speedN = racing ? clamp(r.v * G.D, 0, 3) : 0.35;
     r.phase += dt * (6 + speedN * 9);
     if (r.tagT > 0 && r.tagT < 50) r.tagT -= dt;
+    if (racing && r.pmode === 'freefall' && r.mode === 'chute') { emit({ kind: 'ring', x: r.wx, y: r.wy - RS * 2, size: 10, grow: 70, flat: 0.5, life: 0.4, color: '#ffffff' }); if (r.pos <= 3) Sound.sfx.pop(); }
+    if (racing && r.mode === 'freefall' && Math.random() < 0.5) emit({ kind: 'streak', x: r.wx + rand(-30, 30), y: r.wy + rand(20, 80), vx: 0, vy: -900, life: 0.18, size: 2, len: 0, color: '#ffffff' });
+    r.pmode = r.mode;
     const f = r.fx;
     if (f && f.kind === 'blast' && !f.landed && f.t > 0.85) { f.landed = true; dust(r.wx, r.wy + 8, 12); Sound.sfx.thud(); }
     if (f && f.kind === 'stun' && Math.random() < 0.3) emit({ kind: 'spark', x: r.wx + rand(-20, 20), y: r.wy - RS * 0.5 + rand(-20, 10), vx: rand(-80, 80), vy: rand(-80, 80), life: 0.15, size: 1.6, color: '#bff4ff' });
@@ -1879,12 +1982,15 @@ function update(dtr) {
 
 function runnerState(r) {
   const s = RS * r.sc, mode = r.mode;
-  const o = { phase: r.phase, run: 1, mood: 'run', lean: 0.06, spin: 0, dy: 0, dx: 0, glow: false, vehicle: null, flip: false, noShadow: false, mud: r.mud };
+  const o = { phase: r.phase, run: 1, mood: 'run', lean: 0.06, spin: 0, dy: 0, dx: 0, glow: false, vehicle: null, flip: false, noShadow: false, mud: r.mud, sx: 1, nitro: false };
   if (G.phase === 'idle') { o.run = 0.3; o.mood = 'ready'; o.lean = 0; o.dy = -Math.abs(Math.sin(G.time * 3 + r.id)) * s * 0.06; return o; }
   if (G.phase === 'countdown') { o.run = 0; o.mood = 'ready'; o.lean = 0.24; return o; }
   if (mode === 'climb') { const p0 = pathAt(r.a), p1 = pathAt(Math.min(r.a + 0.004, 1)); o.lean = Math.atan2(p1.y - p0.y, p1.x - p0.x) * 0.6 + 0.12; }
   else if (mode === 'rappel') { o.mood = 'ready'; o.run = 0.35; o.lean = -0.5; o.flip = true; o.vehicle = 'rope'; o.noShadow = true; o.dx = Math.abs(Math.sin(G.time * 2.3 + r.dz * 4)) * 24; }
   else if (mode === 'mud') { o.run = 0.7; o.lean = 0.28; }
+  else if (mode === 'wall') { o.mood = 'hang'; o.run = 1.3; o.lean = -0.06 + Math.sin(r.phase * 0.5) * 0.07; o.noShadow = true; }
+  else if (mode === 'freefall') { o.mood = 'flail'; o.run = 0.4; o.spin = Math.sin(G.time * 2 + r.dz * 4) * 0.3; o.noShadow = true; }
+  else if (mode === 'car') { o.vehicle = 'car'; o.run = 0; o.lean = -0.06; o.dy = -s * 0.62 + Math.sin(G.time * 30 + r.id) * 1.5; o.noShadow = true; }
   else if (mode === 'heli') { o.mood = 'hang'; o.run = 0.6; o.lean = Math.sin(G.time * 1.7 + r.dz * 5) * 0.12; o.vehicle = 'heli'; o.noShadow = true; }
   else if (mode === 'chute') { o.mood = 'hang'; o.run = 0.5; o.lean = Math.sin(G.time * 1.5 + r.dz * 6) * 0.1; o.vehicle = 'chute'; o.noShadow = true; }
   else if (r.stage === 0) { for (const hx of HURDLES) { const d = r.wx - hx; if (d > -48 && d < 48) { o.dy = -Math.sin(Math.PI * (d + 48) / 96) * s * 0.95; o.run = 0.25; o.lean = 0.25; } } }
@@ -1901,9 +2007,10 @@ function runnerState(r) {
       case 'trip': { o.mood = 'trap'; o.run = 0; const q = Math.min(1, f.t / 0.25), up = f.t > 0.75 ? (f.t - 0.75) / 0.25 : 0; o.spin = 1.35 * q * (1 - up); o.dy = s * 0.28 * q * (1 - up); break; }
       case 'boost':
         o.mood = 'boost'; o.vehicle = r.ride === 'car' ? 'car' : 'bike'; o.noShadow = true;
-        if (r.ride === 'car') { o.run = 0; o.lean = -0.08; o.dy = -s * 0.62 + Math.sin(G.time * 30) * 1.5; }
+        if (r.ride === 'car') { o.run = 0; o.lean = -0.08; o.dy = -s * 0.62 + Math.sin(G.time * 30) * 1.5; o.nitro = r.mode === 'car'; }
         else { o.run = 1.4; o.lean = 0.12; o.dy = -s * 0.78; }
         break;
+      case 'spin': { o.mood = 'trap'; const q = easeOut(k), cs = Math.cos(q * TAU * 2); o.sx = (cs < 0 ? -1 : 1) * Math.max(0.15, Math.abs(cs)); o.dx = Math.sin(q * TAU) * 10; break; }
       case 'sniped': o.mood = 'zap'; o.run = 0; o.lean = -0.75 * (1 - k * 0.6); o.dx = -10 * (1 - k); break;
       case 'mudslip': { o.mood = 'trap'; o.run = 0; const q = Math.min(1, f.t / 0.22), up = f.t > 1.0 ? (f.t - 1.0) / 0.35 : 0; o.spin = 1.5 * q * (1 - up); o.dy = s * 0.34 * q * (1 - up); break; }
       case 'stuck': o.mood = 'trap'; o.run = 2.2; o.phase = G.time * 34; o.dy = s * 0.14; o.lean = -0.12 + Math.sin(G.time * 20) * 0.06; break;
@@ -1918,7 +2025,7 @@ function runnerState(r) {
 }
 
 /* ---------- story: stages, roles, narration ---------- */
-const EV_NAME = { bomb: '폭탄', snipe: '저격', mudslip: '진흙 미끄럼', stuck: '진흙 빠짐', trip: '허들', mine: '지뢰', rock: '낙석', lightning: '번개', snap: '로프 사고', missile: '미사일', shell: '포탄', tnt: 'TNT', bonus: '보급 상자' };
+const EV_NAME = { spin: '스핀', bomb: '폭탄', snipe: '저격', mudslip: '진흙 미끄럼', stuck: '진흙 빠짐', trip: '허들', mine: '지뢰', rock: '낙석', lightning: '번개', snap: '로프 사고', missile: '미사일', shell: '포탄', tnt: 'TNT', bonus: '보급 상자' };
 
 function stageDirector() {
   const lead = G.racers.reduce((b, r) => (r.a > b.a ? r : b), G.racers[0]);
@@ -1936,6 +2043,8 @@ function enterStage(i) {
   }
   G.chapSub = sub;
   Sound.rotorLevel(st.key === 'heli' ? 0.22 : 0);
+  Sound.engineLevel(st.key === 'car' ? 0.16 : 0);
+  if (st.key === 'chute') Sound.sfx.whoosh();
   Sound.rainLevel(st.key === 'mud' || st.key === 'climb' ? 0.22 : 0);
   if (st.key === 'mud') Sound.sfx.thunder();
   Sound.setIntensity(st.key === 'final' ? 2 : 1);
@@ -2109,6 +2218,8 @@ const ICONS = {
   tnt: '<svg viewBox="0 0 24 24"><rect x="5" y="9" width="4" height="12" rx="1" fill="currentColor"/><rect x="10" y="9" width="4" height="12" rx="1" fill="currentColor"/><rect x="15" y="9" width="4" height="12" rx="1" fill="currentColor"/><path d="M12 9c0-3 2-4 4-5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17" cy="3.5" r="1.7" fill="currentColor"/></svg>',
   fall: FALL_ICON, rope: FALL_ICON, trip: FALL_ICON, rock: FALL_ICON, snap: FALL_ICON,
   climb: '<svg viewBox="0 0 24 24"><path d="M2 20l7-12 4 6 3-4 6 10z" fill="currentColor"/></svg>',
+  crash: '<svg viewBox="0 0 24 24"><path d="M3 15l2-5h10l4 5h2v3H3z" fill="currentColor"/><circle cx="7" cy="18" r="2.4" fill="currentColor"/><circle cx="17" cy="18" r="2.4" fill="currentColor"/></svg>',
+  car: '<svg viewBox="0 0 24 24"><path d="M3 15l2-5h10l4 5h2v3H3z" fill="currentColor"/><circle cx="7" cy="18" r="2.4" fill="currentColor"/><circle cx="17" cy="18" r="2.4" fill="currentColor"/></svg>',
   bomb: '<svg viewBox="0 0 24 24"><circle cx="11" cy="14" r="7" fill="currentColor"/><path d="M15 8l3-3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="19.5" cy="3.8" r="1.6" fill="currentColor"/></svg>',
   sniper: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6" stroke-linecap="round"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>',
   mud: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="18" rx="10" ry="3.5" fill="currentColor"/><circle cx="7" cy="10.5" r="2.2" fill="currentColor"/><circle cx="12" cy="6.5" r="2.6" fill="currentColor"/><circle cx="17" cy="10.5" r="2" fill="currentColor"/></svg>',
@@ -2119,7 +2230,7 @@ const ICONS = {
   run: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6l6 6-6 6M12 6l6 6-6 6"/></svg>',
 };
 const EV_INFO = {
-  mine: ['지뢰', '#ff7a4a'], mud: ['진흙탕', '#c8955a'], bomb: ['폭탄 투하', '#ff9a3d'], missile: ['미사일', '#ff3d6e'], shell: ['탱크 포격', '#9fd36a'], tnt: ['TNT', '#ff5a3d'],
+  mine: ['지뢰', '#ff7a4a'], mud: ['진흙탕', '#c8955a'], bomb: ['폭탄 투하', '#ff9a3d'], crash: ['카레이스 사고', '#ff5a5a'], missile: ['미사일', '#ff3d6e'], shell: ['탱크 포격', '#9fd36a'], tnt: ['TNT', '#ff5a3d'],
   fall: ['추락과 낙석', '#ffd27a'], lightning: ['번개', '#8fe9ff'], sniper: ['결승 저격', '#ff4d4d'], bonus: ['보급 상자(차, 자전거)', '#ffc83d'],
 };
 const LINES = {
@@ -2127,6 +2238,8 @@ const LINES = {
   go: ['출발! {count}명이 장애물 코스로 뛰어듭니다', '탕! 레이스가 시작됐습니다'],
   trip: ['꽈당! {n:이/가} 허들에 걸려 넘어집니다', '{n}, 허들에 발이 걸렸습니다!'],
   mine: ['삑삑삑... {n:이/가} 지뢰를 밟았습니다!', '지뢰 경보! {n} 발밑이 수상합니다'],
+  spin: ['끼이익! {n}, 코너에서 스핀!', '{n:이/가} 미끄러지며 빙글빙글 돕니다!'],
+  nitro: ['니트로 점화! {n} 순식간에 치고 나갑니다', '{n}, 니트로 부스터로 쌩!'],
   bomb: ['폭격기 출현! {n} 머리 위로 폭탄이 떨어집니다', '폭탄 투하! 표적은 {n}'],
   snipe_aim: ['저격수 조준! 표적은 {n}', '결승선 위 저격수가 {n:을/를} 노립니다'],
   snipe_hit: ['탕! {n} 저격당했습니다!', '명중! {n:이/가} 휘청입니다'],
@@ -2154,11 +2267,11 @@ const LINES = {
   climber: ['{n:이/가} 무섭게 추격합니다. 순위 {gain}계단 상승!', '{n}, 뒤에서부터 {gain}명을 제쳤습니다!'],
 };
 const LINE_TYPE = {
-  bomb: 'bomb', snipe_aim: 'sniper', snipe_hit: 'sniper', ride_car: 'bonus', ride_bike: 'bonus', trip: 'fall', mine: 'mine', mudslip: 'mud', stuck: 'mud', rock: 'fall', lightning_warn: 'lightning', snap: 'fall', missile_heli: 'missile', missile_chute: 'missile',
+  spin: 'crash', nitro: 'bonus', bomb: 'bomb', snipe_aim: 'sniper', snipe_hit: 'sniper', ride_car: 'bonus', ride_bike: 'bonus', trip: 'fall', mine: 'mine', mudslip: 'mud', stuck: 'mud', rock: 'fall', lightning_warn: 'lightning', snap: 'fall', missile_heli: 'missile', missile_chute: 'missile',
   shell: 'shell', tnt: 'tnt', bonus: 'bonus', lead: 'run', half: 'run', climber: 'run', decoy_lead: 'run', decoy_hit: 'fall', under_lead: 'bonus', under_lead_nt: 'bonus',
 };
 const TYPE_COLOR = {
-  mine: '#ff7a4a', bomb: '#ff9a3d', sniper: '#ff4d4d', snipe: '#ff4d4d', mud: '#c8955a', mudslip: '#c8955a', stuck: '#c8955a', missile: '#ff3d6e', shell: '#9fd36a', tank: '#9fd36a', tnt: '#ff5a3d', fall: '#ffd27a', rope: '#ffd27a', trip: '#ffd27a', rock: '#ffd27a', snap: '#ffd27a',
+  mine: '#ff7a4a', car: '#ff5a5a', crash: '#ff5a5a', spin: '#ff5a5a', bomb: '#ff9a3d', sniper: '#ff4d4d', snipe: '#ff4d4d', mud: '#c8955a', mudslip: '#c8955a', stuck: '#c8955a', missile: '#ff3d6e', shell: '#9fd36a', tank: '#9fd36a', tnt: '#ff5a3d', fall: '#ffd27a', rope: '#ffd27a', trip: '#ffd27a', rock: '#ffd27a', snap: '#ffd27a',
   lightning: '#8fe9ff', bonus: '#ffc83d', flag: '#ffffff', run: '#b28dff', climb: '#bfeedd', heli: '#8fe9ff', chute: '#b28dff',
 };
 function fillLine(tpl, rs, extra) {
@@ -2190,7 +2303,7 @@ function sayText(text, type) {
 const SAMPLE = ['김하늘\t8', '이서준\t5', '박지민\t12', '최유나\t3', '정민호\t7', '강소라\t4', '조은비\t9', '윤태양\t2', '장미래\t6', '임도윤\t10', '한가람\t1', '오세영\t5'].join('\n');
 const DEFAULTS = {
   title: '12월 마감 럭키 레이스', list: SAMPLE, listVersion: 'sample', winners: 1, prizes: ['상품권 10만원', '커피 쿠폰 5매', '영화 예매권 2매'],
-  dur: 60, intensity: 'many', events: { mine: true, mud: true, bomb: true, sniper: true, missile: true, shell: true, tnt: true, fall: true, lightning: true, bonus: true },
+  dur: 60, intensity: 'many', events: { mine: true, mud: true, bomb: true, crash: true, sniper: true, missile: true, shell: true, tnt: true, fall: true, lightning: true, bonus: true },
   showTickets: true, sound: true, music: true, musicOffset: 0,
 };
 const SKEY = 'luckyrace.settings.v1', LKEY = 'luckyrace.log.v1';
@@ -2318,7 +2431,7 @@ function showResult() {
     ic.className = 'si'; ic.style.setProperty('--tc', TYPE_COLOR[type] || '#ffc83d'); ic.innerHTML = ICONS[type] || ICONS.flag;
     const tx = document.createElement('span'); tx.textContent = text; row.appendChild(ic); row.appendChild(tx); sb.appendChild(row);
   });
-  Sound.rainLevel(0); Sound.rotorLevel(0);
+  Sound.rainLevel(0); Sound.rotorLevel(0); Sound.engineLevel(0);
   const left = G.racers.length - winners.length;
   $('btnNext').disabled = left < 2; $('btnNext').textContent = left < 2 ? '남은 인원이 부족합니다' : '당첨자 빼고 다음 레이스';
   const log = store(LKEY) || [];
@@ -2358,7 +2471,7 @@ function nextRace() {
   setTimeout(() => { if (G.phase === 'countdown') $('tkText').textContent = `${removed} 제외, ${left.length}명이 다시 출발선에 섰습니다`; }, 50);
 }
 function backToSetup() {
-  G.phase = 'idle'; Sound.musicStop(0.6); Sound.crowdStop(); Sound.rainLevel(0); Sound.rotorLevel(0); resetRace(); showOnly('setup'); refreshRoster(true);
+  G.phase = 'idle'; Sound.musicStop(0.6); Sound.crowdStop(); Sound.rainLevel(0); Sound.rotorLevel(0); Sound.engineLevel(0); resetRace(); showOnly('setup'); refreshRoster(true);
 }
 
 /* ---------- music file (kept only in this browser) ---------- */
