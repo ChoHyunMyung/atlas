@@ -982,7 +982,32 @@ function drawBall(c) {
   c.fillStyle = g; c.beginPath(); c.arc(x, y, BALL_R, 0, TAU); c.fill();
   if (G.winGlow > 0) { const gg = c.createRadialGradient(x, y, 2, x, y, 46); gg.addColorStop(0, `rgba(255,214,90,${0.6 * G.winGlow})`); gg.addColorStop(1, 'rgba(255,214,90,0)'); c.fillStyle = gg; c.beginPath(); c.arc(x, y, 46, 0, TAU); c.fill(); }
 }
+const DEALER_TAG = typeof RL_DEALER_TAG !== 'undefined' ? RL_DEALER_TAG : '';
+const CAM = { x: 1100, y: 398, s: 440 };
+// a "live dealer" camera window, used when a dealer picture with its own background is provided
+function drawDealerCam(c, im) {
+  const { x, y, s } = CAM, t = G.time, win = G.winGlow;
+  c.save(); c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 34; c.shadowOffsetY = 10; c.fillStyle = '#05060f'; rr(c, x, y, s, s, 24); c.fill(); c.restore();
+  c.save(); rr(c, x, y, s, s, 24); c.clip();
+  const z = 1.05 + 0.025 * Math.sin(t * 0.45) + 0.05 * win;
+  c.translate(x + s / 2, y + s / 2 + Math.sin(t * 1.4) * 2); c.scale(z, z); c.drawImage(im, -s / 2, -s / 2, s, s); c.restore();
+  c.save(); rr(c, x, y, s, s, 24); c.clip();
+  const vg = c.createRadialGradient(x + s / 2, y + s / 2, s * 0.3, x + s / 2, y + s / 2, s * 0.75); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.45)'); c.fillStyle = vg; c.fillRect(x, y, s, s);
+  if (win > 0) { c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(255,210,74,${0.18 * win * (0.6 + 0.4 * Math.sin(t * 8))})`; c.fillRect(x, y, s, s); c.globalCompositeOperation = 'source-over'; }
+  c.restore();
+  c.lineWidth = 5; c.strokeStyle = win > 0 ? '#ffe9a0' : '#d9a441'; rr(c, x, y, s, s, 24); c.stroke();
+  // LIVE badge
+  c.save(); c.fillStyle = 'rgba(8,8,16,.72)'; rr(c, x + 16, y + 16, 92, 34, 17); c.fill();
+  c.fillStyle = Math.sin(t * 5) > -0.2 ? '#ff3b4f' : '#7a1a24'; c.beginPath(); c.arc(x + 36, y + 33, 7, 0, TAU); c.fill();
+  c.fillStyle = '#ffffff'; c.font = `700 17px ${FONT_NUM}`; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText('LIVE', x + 50, y + 34); c.restore();
+  if (DEALER_TAG) {
+    c.save(); c.font = `26px ${FONT_DISPLAY}`; const tw = c.measureText(DEALER_TAG).width + 40;
+    c.fillStyle = 'rgba(8,8,16,.82)'; rr(c, x + s / 2 - tw / 2, y + s - 22, tw, 46, 23); c.fill(); c.strokeStyle = '#d9a441'; c.lineWidth = 2; c.stroke();
+    c.fillStyle = '#ffd24a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(DEALER_TAG, x + s / 2, y + s + 1); c.restore();
+  }
+}
 function drawDealer(c) {
+  if (artOK(ART.dealerCam)) { drawDealerCam(c, ART.dealerCam); return; }
   const im = ART.dealer; if (!artOK(im)) return;
   const w = 470, h = w * im.naturalHeight / im.naturalWidth, bob = Math.sin(G.time * 2.2) * 4, busy = G.phase === 'spin' && G.t < (G.plan ? G.plan.tDrop : 0);
   c.save(); c.translate(1300, LH + 30 + bob); c.rotate(Math.sin(G.time * (busy ? 5 : 1.6)) * (busy ? 0.025 : 0.012)); c.drawImage(im, -w / 2, -h, w, h); c.restore();
