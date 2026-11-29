@@ -812,7 +812,7 @@ function beginReveal(pick) {
 }
 function revealEmpty(c, i) {
   c.liftT = 1;
-  floatText(c.x, BASE_Y - 92, '꽝!', '#ff8a8a', 54);
+  floatText(c.x, BASE_Y - 58, '꽝!', '#ff8a8a', 48);
   const cd = G.cards[c.pos]; if (cd) { cd.state = 'out'; cd.st = 0; }
   const nm = G.R.groups[c.pos].length === 1 ? G.players[G.R.groups[c.pos][0]].name : `${c.pos + 1}번 컵 ${G.R.groups[c.pos].length}명`;
   if (G.pick === c && !G.f.saidPick) { G.f.saidPick = true; sayText(`꽝! ${c.pos + 1}번 컵은 비었습니다. ${nm} 탈락`, 'x'); bubble('꽝~ 하하!'); Sound.play('aww', { vol: 0.5 }); Sound.sfx.laugh(); }
@@ -826,7 +826,7 @@ function revealBall(c) {
   if (cd) { cd.state = 'win'; cd.st = 0; }
   sparkle(c.x, BASE_Y - BALL_R, 34); G.flash = 0.55; G.shake = 0.35; punch(c.x, 700, 1.06);
   Sound.sfx.crash(); Sound.sfx.bonus(); Sound.sfx.cheer(R.last ? 0.75 : 0.55);
-  floatText(c.x, BASE_Y - 104, G.pick === c ? '찾았다!' : '여기!', '#ffd24a', 56);
+  floatText(c.x, BASE_Y - 78, G.pick === c ? '찾았다!' : '여기!', '#ffd24a', 42);
   if (R.last) { sayText(`황금 공은 ${c.pos + 1}번 컵! 우승은 ${G.players[ids[0]].name}!`, 'star'); bubble('축하합니다!'); }
   else { sayText(`황금 공은 ${c.pos + 1}번 컵! ${ids.length}명 생존, 나머지는 탈락`, 'star'); bubble(G.pick === c ? '눈썰미 좋네~' : '여기 있었죠!'); }
   if (G.pick && G.pick !== c) Sound.sfx.ooh(0.35);
@@ -967,7 +967,7 @@ function drawTableFront(c) {
 }
 function drawDealer(c) {
   const im = ART.dealer; if (!artOK(im)) return;
-  const w = 436, h = w * im.naturalHeight / im.naturalWidth, bob = Math.sin(G.time * 2.2) * 5, k = G.dealerKick;
+  const w = 532, h = w * im.naturalHeight / im.naturalWidth, bob = Math.sin(G.time * 2.2) * 5, k = G.dealerKick;
   const busy = G.phase === 'shuffle' ? 1 : 0, rot = Math.sin(G.time * (busy ? 14 : 1.6)) * (busy ? 0.04 : 0.015);
   c.save(); c.translate(LW / 2, 640 + bob); c.rotate(rot); c.scale(1 + k * 0.02, 1 - k * 0.025);
   c.drawImage(im, -w / 2, -h, w, h); c.restore();
@@ -1018,7 +1018,7 @@ function drawCups(c) {
     cp.trail.forEach((t) => drawCupAt(c, t.x, BASE_Y + t.y, t.sc, 0, t.a * 0.6, 0));
     const hover = canPick && G.hover === cp ? 1 : 0, pulse = canPick ? 0.35 + 0.35 * Math.sin(G.time * 6 + cp.pos) : 0;
     c.save(); if (shade < 1) c.filter = `brightness(${shade.toFixed(2)})`;
-    drawCupAt(c, cp.x, BASE_Y + cp.dy - cp.lift * 175, cp.sc * (1 + hover * 0.04), cp.tilt - cp.lift * 0.16, 1, Math.max(hover, pulse * 0.5));
+    drawCupAt(c, cp.x, BASE_Y + cp.dy - cp.lift * 105, cp.sc * (1 + hover * 0.04), cp.tilt - cp.lift * 0.16, 1, Math.max(hover, pulse * 0.5));
     c.restore();
     if (canPick) { c.font = `34px ${FONT_DISPLAY}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineWidth = 7; c.strokeStyle = '#1b1030'; c.strokeText(String(cp.pos + 1), cp.x, BASE_Y - CUP_H * 0.52); c.fillStyle = '#fff'; c.fillText(String(cp.pos + 1), cp.x, BASE_Y - CUP_H * 0.52); }
   }
