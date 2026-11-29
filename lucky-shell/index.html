@@ -966,7 +966,7 @@ function drawTableFront(c) {
 }
 function drawDealer(c) {
   const im = ART.dealer; if (!artOK(im)) return;
-  const h = 430, w = h * im.naturalWidth / im.naturalHeight, bob = Math.sin(G.time * 2.2) * 5, k = G.dealerKick;
+  const w = 436, h = w * im.naturalHeight / im.naturalWidth, bob = Math.sin(G.time * 2.2) * 5, k = G.dealerKick;
   const busy = G.phase === 'shuffle' ? 1 : 0, rot = Math.sin(G.time * (busy ? 9 : 1.6)) * (busy ? 0.035 : 0.015);
   c.save(); c.translate(LW / 2, 640 + bob); c.rotate(rot); c.scale(1 + k * 0.02, 1 - k * 0.025);
   c.drawImage(im, -w / 2, -h, w, h); c.restore();
