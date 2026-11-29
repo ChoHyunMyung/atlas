@@ -1479,7 +1479,7 @@ function boot() {
   IDB.get('track').then((v) => { if (v && v.buf && !TRACK) { TRACK = { name: v.name, raw: v.buf }; showTrack(v.name); } });
   try { $('hero').style.backgroundImage = `url("${SH_ART.bg}")`; $('trophyImg').src = SH_ART.trophy; $('trophyImg').hidden = false; } catch (e) {}
   fillForm(); bind(); refreshRoster();
-  try { document.fonts.load('40px "Black Han Sans"', '자잘보세요황금에이스는이카드어디에있을까요꽝찾았다생존탈락우승결승마지막판돌아갑니다빨라번주인공조사장야바위개장0123456789!~'); } catch (e) {}
+  try { document.fonts.load('40px "Black Han Sans"', '자잘보세요황금에이스는이카드어디에있을까요꽝찾았다생존탈락우승결승마지막판돌아갑니다빨라번주인공야바위개장0123456789!~'); } catch (e) {}
   requestAnimationFrame(frame);
 }
 window.LuckyShell = { G, planGame, drawOrder, applyMove, SPEED, startGame, beginReveal, update };
