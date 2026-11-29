@@ -1969,7 +1969,9 @@ function planRace() {
   });
   // story roles are cast after the fair draw and never change the drawn order
   const byRank = G.order.map((i) => G.racers[i]), win = byRank[0];
-  const roles = { win, decoy: null, under: null, fav: G.racers.reduce((b, r) => (r.tickets > b.tickets ? r : b), G.racers[0]) };
+  const maxT = Math.max(...G.racers.map((r) => r.tickets)), tops = G.racers.filter((r) => r.tickets === maxT);
+  G.ticketsEqual = tops.length === G.racers.length;
+  const roles = { win, decoy: null, under: null, fav: tops.length === 1 ? tops[0] : null };
   if (n >= 3) roles.decoy = byRank[1 + Math.floor(Math.random() * Math.min(n - 1, 3))];
   if (n >= 5) {
     const pool = byRank.slice(3).filter((r) => r !== roles.decoy), minT = Math.min(...pool.map((r) => r.tickets));
@@ -2010,7 +2012,7 @@ function planRace() {
   G.script = sc.sort((a, b) => a.t - b.t);
   G.narr = [
     { t: 0.2 * D, fn: () => { const d = roles.decoy; if (d && d.pos === 1) { say('decoy_lead', [d]); return true; } return false; } },
-    { t: 0.36 * D, fn: () => { const u = roles.under; if (u && u.pos <= 3) { say(G.settings.showTickets ? 'under_lead' : 'under_lead_nt', [u]); return true; } return false; } },
+    { t: 0.36 * D, fn: () => { const u = roles.under; if (u && u.pos <= 3) { say(G.settings.showTickets && !G.ticketsEqual ? 'under_lead' : 'under_lead_nt', [u]); return true; } return false; } },
     { t: 0.6 * D + 1.4, fn: () => { const d = roles.decoy; if (d && G.t - d.lastHit < 3) { say('decoy_hit', [d]); return true; } return false; } },
     { t: 0.66 * D, fn: () => climberLine() },
     { t: 0.78 * D, fn: () => climberLine() },
@@ -2090,7 +2092,7 @@ function buildHighlights() {
   const longest = G.racers.reduce((b, r) => (r.leadT > b.leadT ? r : b), G.racers[0]);
   if (longest !== win && longest.leadT > 2) out.push(['run', `가장 오래 선두를 지킨 선수 ${longest.name} (${longest.leadT.toFixed(1)}초)`]);
   else if (R.decoy && R.decoy !== win && R.decoy.leadT > 2) out.push(['run', `중반 레이스를 이끈 ${R.decoy.name} (${R.decoy.leadT.toFixed(1)}초 선두)`]);
-  if (R.under && R.under !== win && R.under.bestPos <= 3) out.push(['bonus', `${G.settings.showTickets ? `추첨권 ${R.under.tickets}장 ` : ''}다크호스 ${R.under.name}, 한때 ${R.under.bestPos}위까지`]);
+  if (R.under && R.under !== win && R.under.bestPos <= 3) out.push(['bonus', `${G.settings.showTickets && !G.ticketsEqual ? `추첨권 ${R.under.tickets}장 ` : ''}다크호스 ${R.under.name}, 한때 ${R.under.bestPos}위까지`]);
   const st = G.stats || {}, parts = Object.keys(EV_NAME).filter((k) => st[k]).map((k) => `${EV_NAME[k]} ${st[k]}회`);
   if (parts.length) out.push(['mine', `오늘의 코스: ${parts.join(', ')}`]);
   return out;
@@ -2187,7 +2189,7 @@ function sayText(text, type) {
 /* ---------- settings ---------- */
 const SAMPLE = ['김하늘\t8', '이서준\t5', '박지민\t12', '최유나\t3', '정민호\t7', '강소라\t4', '조은비\t9', '윤태양\t2', '장미래\t6', '임도윤\t10', '한가람\t1', '오세영\t5'].join('\n');
 const DEFAULTS = {
-  title: '12월 마감 럭키 레이스', list: SAMPLE, winners: 1, prizes: ['상품권 10만원', '커피 쿠폰 5매', '영화 예매권 2매'],
+  title: '12월 마감 럭키 레이스', list: SAMPLE, listVersion: 'sample', winners: 1, prizes: ['상품권 10만원', '커피 쿠폰 5매', '영화 예매권 2매'],
   dur: 60, intensity: 'many', events: { mine: true, mud: true, bomb: true, sniper: true, missile: true, shell: true, tnt: true, fall: true, lightning: true, bonus: true },
   showTickets: true, sound: true, music: true, musicOffset: 0,
 };
@@ -2201,6 +2203,7 @@ let ROSTER = [];
     S.events = Object.assign({}, DEFAULTS.events); Object.keys(DEFAULTS.events).forEach((k) => { if (s.events && k in s.events) S.events[k] = !!s.events[k]; });
     if (!Array.isArray(S.prizes)) S.prizes = DEFAULTS.prizes.slice();
     if ([30, 60, 90].indexOf(S.dur) < 0) S.dur = 60;
+    if (s.listVersion !== DEFAULTS.listVersion) { S.list = DEFAULTS.list; S.listVersion = DEFAULTS.listVersion; }
   }
 })();
 function saveSettings() { store(SKEY, S); }
