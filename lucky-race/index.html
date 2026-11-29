@@ -44,7 +44,12 @@ button{font:inherit;color:inherit}
 .icon-btn{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:rgba(10,14,36,.66);display:grid;place-items:center;cursor:pointer}
 .icon-btn svg{width:20px;height:20px}
 .icon-btn[aria-pressed=false]{opacity:.5}
-.rank{position:fixed;z-index:5;top:calc(env(safe-area-inset-top,0px) + 76px);left:50%;transform:translateX(-50%);display:flex;gap:6px;margin:0;padding:0;list-style:none;max-width:calc(100% - 32px);overflow:hidden;pointer-events:none}
+.chap{font:700 12px/1 var(--f-num);letter-spacing:.2em;color:var(--gold);margin-top:8px;text-shadow:0 1px 4px rgba(0,0,0,.8);white-space:nowrap}
+.story{display:grid;gap:7px;width:fit-content;max-width:100%;margin:16px auto 0;text-align:left}
+.story div{display:flex;gap:10px;align-items:center;font-size:14.5px;line-height:1.45;min-width:0}
+.story .si{flex:none;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:var(--tc);color:#071022}
+.story .si svg{width:14px;height:14px}
+.rank{position:fixed;z-index:5;top:calc(env(safe-area-inset-top,0px) + 92px);left:50%;transform:translateX(-50%);display:flex;gap:6px;margin:0;padding:0;list-style:none;max-width:calc(100% - 32px);overflow:hidden;pointer-events:none}
 .rank li{display:flex;align-items:center;gap:7px;padding:4px 11px 4px 4px;border-radius:999px;background:rgba(8,12,32,.78);border:1px solid var(--line);font-size:13px;font-weight:700;white-space:nowrap}
 .rank li b{font:700 12px/1 var(--f-num);width:21px;height:21px;border-radius:50%;display:grid;place-items:center;background:var(--c);color:#0a0f24}
 .rank li.lead{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset,0 0 18px rgba(255,200,61,.25)}
@@ -168,7 +173,7 @@ td.num{font-family:var(--f-num);text-align:right;font-variant-numeric:tabular-nu
 
 <div class="hud" id="hud" hidden>
   <div class="hud-title"><div class="eyebrow">LUCKY RACE</div><div class="name" id="hudTitle"></div><div class="prize" id="hudPrize"></div></div>
-  <div class="hud-center"><div class="timer" id="hudTimer">0.0<small>s</small></div><div class="prog"><i id="hudProg"></i></div></div>
+  <div class="hud-center"><div class="timer" id="hudTimer">0.0<small>s</small></div><div class="prog"><i id="hudProg"></i></div><div class="chap" id="hudChap"></div></div>
   <div class="hud-tools">
     <button class="icon-btn" id="btnMute" aria-label="소리 켜고 끄기" aria-pressed="true" title="소리 (M)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg></button>
     <button class="icon-btn" id="btnFull" aria-label="전체 화면" title="전체 화면 (F)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
@@ -198,7 +203,7 @@ td.num{font-family:var(--f-num);text-align:right;font-variant-numeric:tabular-nu
         </div>
         <div class="row">
           <div class="field"><span class="lbl" id="lWinners">당첨 인원</span><div class="seg" data-group="winners" role="group" aria-labelledby="lWinners"><button data-v="1">1명</button><button data-v="2">2명</button><button data-v="3">3명</button></div></div>
-          <div class="field"><span class="lbl" id="lDur">레이스 길이</span><div class="seg" data-group="dur" role="group" aria-labelledby="lDur"><button data-v="20">짧게 20초</button><button data-v="32">보통 32초</button><button data-v="45">길게 45초</button></div></div>
+          <div class="field"><span class="lbl" id="lDur">레이스 길이</span><div class="seg" data-group="dur" role="group" aria-labelledby="lDur"><button data-v="30">짧게 30초</button><button data-v="60">스토리 60초</button><button data-v="90">길게 90초</button></div></div>
         </div>
         <div class="field"><span class="lbl">상품</span><div class="prizes">
           <input type="text" id="fPrize1" maxlength="30" aria-label="1등 상품" autocomplete="off">
@@ -235,6 +240,7 @@ td.num{font-family:var(--f-num);text-align:right;font-variant-numeric:tabular-nu
     <div class="eyebrow">WINNER</div>
     <div class="event-name" id="resTitle"></div>
     <div class="podium" id="podium"></div>
+    <div class="story" id="storyBox"></div>
     <p class="seed" id="seedInfo"></p>
     <div class="actions">
       <button class="btn primary" id="btnNext">당첨자 빼고 다음 레이스</button>
@@ -398,6 +404,9 @@ const Sound = (() => {
       }));
       noise({ t: 0.96, dur: 1.6, vol: 0.22, f: 6000, type: 'highpass' });
     },
+    thunder() { noise({ dur: 2.4, vol: 0.4, f: 260, f2: 50, attack: 0.18 }); tone({ f: 48, f2: 30, dur: 2.0, vol: 0.25, attack: 0.2 }); },
+    siren() { for (let i = 0; i < 4; i++) tone({ type: 'square', f: i % 2 ? 940 : 700, dur: 0.22, vol: 0.05, t: i * 0.24 }); },
+    chapter() { noise({ dur: 0.6, vol: 0.3, type: 'bandpass', f: 300, f2: 3200, q: 0.8, attack: 0.2 }); [440, 554, 659].forEach((f) => tone({ type: 'triangle', f, dur: 0.8, vol: 0.06, t: 0.35 })); tone({ f: 110, f2: 55, dur: 0.6, vol: 0.3, t: 0.35 }); },
     roll() { for (let i = 0; i < 26; i++) noise({ t: i * 0.045, dur: 0.04, vol: 0.05 + i * 0.006, type: 'bandpass', f: 900, q: 1.5 }); },
   };
   function crowdStart() {
@@ -408,6 +417,16 @@ const Sound = (() => {
     crowdLevel(0.05);
   }
   function crowdLevel(v, ramp = 0.6) { if (!crowd) return; crowd.g.gain.cancelScheduledValues(now()); crowd.g.gain.setTargetAtTime(Math.max(0.0001, v), now(), ramp / 3); }
+  let rain = null;
+  function rainLevel(v) {
+    if (!ac) return;
+    if (!rain && v > 0) {
+      const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain();
+      s.buffer = noiseBuf; s.loop = true; fl.type = 'highpass'; fl.frequency.value = 1700; g.gain.value = 0.0001;
+      s.connect(fl); fl.connect(g); g.connect(sfxBus); s.start(); rain = { s, g };
+    }
+    if (rain) rain.g.gain.setTargetAtTime(Math.max(0.0001, v), now(), 0.4);
+  }
   function crowdStop() { if (!crowd) return; crowdLevel(0.0001, 0.6); const c = crowd; crowd = null; setTimeout(() => { try { c.s.stop(); } catch (e) {} }, 1500); }
   const midi = (m) => 440 * Math.pow(2, (m - 69) / 12);
   const BASS = [45, 0, 45, 0, 57, 0, 45, 0, 45, 0, 45, 52, 0, 55, 57, 0];
@@ -429,7 +448,7 @@ const Sound = (() => {
   function safe(fn) { return (...a) => { if (ac && enabled) { try { fn(...a); } catch (e) {} } }; }
   const sfx = {}; Object.keys(fx).forEach((k) => { sfx[k] = safe(fx[k]); });
   return {
-    init, sfx, crowdStart, crowdLevel, crowdStop,
+    init, sfx, crowdStart, crowdLevel, crowdStop, rainLevel,
     musicStart() { if (!ac || seqTimer) return; step = 0; nextT = now() + 0.05; seqTimer = setInterval(schedule, 25); },
     musicStop() { if (seqTimer) { clearInterval(seqTimer); seqTimer = null; } },
     setEnabled(v) { enabled = !!v; if (master) master.gain.setTargetAtTime(enabled ? 0.9 : 0, now(), 0.05); },
@@ -850,6 +869,9 @@ function drawParticles(c) {
       case 'streak':
         c.globalCompositeOperation = 'source-over'; c.globalAlpha = Math.sin(k * Math.PI) * 0.6; c.strokeStyle = p.color; c.lineWidth = p.size;
         c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x + p.len, p.y); c.stroke(); break;
+      case 'rain':
+        c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.strokeStyle = p.color; c.lineWidth = p.size;
+        c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x - p.vx * 0.018, p.y - p.vy * 0.018); c.stroke(); break;
       case 'leaf':
         c.globalCompositeOperation = 'source-over'; c.globalAlpha = Math.min(1, k * 2);
         c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.fillStyle = p.color;
@@ -1119,6 +1141,8 @@ function render() {
   c.setTransform(DPR, 0, 0, DPR, 0, 0);
   if (G.flash > 0) { c.fillStyle = `rgba(225,245,255,${G.flash * (REDUCED ? 0.18 : 0.72)})`; c.fillRect(0, 0, W, H); }
   c.drawImage(vig, 0, 0, W, H);
+  if (G.weather === 'drone' && (G.phase === 'race' || G.phase === 'finish')) { c.fillStyle = `rgba(255,40,90,${0.035 + 0.035 * Math.sin(G.time * 5)})`; c.fillRect(0, 0, W, H); }
+  drawChapterCard(c);
   if (G.slow > 0.01) drawPhotoFinish(c);
   if (G.phase === 'countdown' || G.goT > 0) drawCountdown(c);
 }
@@ -1165,6 +1189,28 @@ function drawTags(c) {
   }
   c.globalAlpha = 1; c.textAlign = 'left';
 }
+function drawChapterCard(c) {
+  const cc = G.chapCard; if (!cc || cc.t < 0) return;
+  const ch = CHAPTERS[cc.i], t = cc.t, inT = 0.35, outT = 2.45;
+  let off = 0, a = 1;
+  if (t < inT) { off = (1 - easeOut(t / inT)) * -W * 0.55; a = t / inT; }
+  else if (t > outT) { const k = Math.min(1, (t - outT) / 0.4); off = easeOut(k) * W * 0.55; a = 1 - k; }
+  const cy = L.trackTop + (L.trackBot - L.trackTop) * 0.32, bh = clamp(H * 0.17, 100, 160);
+  c.save(); c.globalAlpha = clamp(a, 0, 1); c.translate(off, 0);
+  const g = c.createLinearGradient(0, 0, W, 0);
+  g.addColorStop(0, 'rgba(6,9,26,0)'); g.addColorStop(0.16, 'rgba(6,9,26,.9)'); g.addColorStop(0.84, 'rgba(6,9,26,.9)'); g.addColorStop(1, 'rgba(6,9,26,0)');
+  c.fillStyle = g; c.fillRect(0, cy - bh / 2, W, bh);
+  c.fillStyle = ch.color; c.fillRect(W * 0.2, cy - bh / 2, W * 0.6, 3); c.fillRect(W * 0.2, cy + bh / 2 - 3, W * 0.6, 3);
+  c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = `700 ${Math.round(bh * 0.13)}px ${FONT_NUM}`; c.fillStyle = ch.color;
+  c.fillText(ch.no.split('').join(' '), W / 2, cy - bh * 0.29);
+  c.font = `${Math.round(bh * 0.36)}px ${FONT_DISPLAY}`;
+  c.fillStyle = 'rgba(0,0,0,.55)'; c.fillText(ch.title, W / 2 + 3, cy + bh * 0.03 + 4);
+  c.fillStyle = '#ffffff'; c.fillText(ch.title, W / 2, cy + bh * 0.03);
+  c.font = `500 ${Math.round(bh * 0.125)}px ${FONT_BODY}`; c.fillStyle = 'rgba(230,234,255,.88)';
+  c.fillText(fitText(c, G.chapSub || ch.sub, W * 0.62), W / 2, cy + bh * 0.33);
+  c.restore(); c.textAlign = 'left';
+}
 function drawPhotoFinish(c) {
   const k = G.slow, bar = H * 0.07 * k;
   c.fillStyle = '#000'; c.fillRect(0, 0, W, bar); c.fillRect(0, H - bar, W, bar);
@@ -1202,13 +1248,13 @@ const G = {
 };
 const EV = ['lightning', 'laser', 'gust', 'puddle', 'trap', 'bonus'];
 const EVW = { lightning: 18, laser: 15, gust: 13, puddle: 18, trap: 14, bonus: 22 };
-const GAP = { normal: 2.4, many: 1.5, chaos: 0.95 };
+const GAP = { normal: 1.4, many: 1.0, chaos: 0.62 };
 
 function prepareRacers(list) {
   G.racers = list.map((p, i) => ({
     id: i, lane: i, name: p.name, tickets: p.tickets, col: racerColor(p.ci == null ? i : p.ci), acc: (p.ci == null ? i : p.ci) % 6,
     a: 0, P: 0, debt: 0, fx: null, v: 0, phase: Math.random() * TAU, finished: false, place: 0, finishT: 0,
-    rank: i, T: 32, wA: 0, w1: 0, p1: 0, w2: 0, p2: 0, tagT: 0, lastHit: -9, x: 0, y: 0,
+    rank: i, T: 32, wA: 0, w1: 0, p1: 0, w2: 0, p2: 0, tagT: 0, lastHit: -9, x: 0, y: 0, bumps: [], pos: i + 1, bestPos: 99, leadT: 0,
   }));
 }
 
@@ -1220,49 +1266,15 @@ function envelope(t) {
   if (u <= 0 || u >= 1) return 0;
   return smooth(u / 0.2) * smooth((1 - u) / 0.25);
 }
-function plan(r, t) {
-  const base = gfun(t) / r.gT;
-  const e = envelope(t);
-  if (!e) return base;
-  return base + r.wA * e * (Math.sin(r.w1 * t + r.p1) + 0.25 * Math.sin(r.w2 * t + r.p2)) / 1.25;
-}
 function enabledOf(list) { const ok = list.filter((k) => G.settings.events[k]); return ok.length ? ok[Math.floor(Math.random() * ok.length)] : null; }
-
-function planRace() {
-  const n = G.racers.length, D = G.D;
-  G.seed = cryptoSeed();
-  G.order = drawOrder(G.racers.map((r) => r.tickets), G.seed);
-  let T = D;
-  G.order.forEach((idx, rank) => {
-    const r = G.racers[idx];
-    if (rank === 1) T += rand(0.2, 0.45);
-    else if (rank === 2) T += rand(0.25, 0.6);
-    else if (rank > 2) T += rand(0.15, 0.6) * (n > 30 ? 0.55 : 1) * (D / 32);
-    r.T = T; r.gT = gfun(T); r.rank = rank;
-    r.wA = rand(0.03, 0.062); r.w1 = TAU / (D * rand(0.6, 1.0)); r.p1 = rand(0, TAU);
-    r.w2 = TAU / (D * rand(0.3, 0.42)); r.p2 = rand(0, TAU);
-  });
-  const win = G.racers[G.order[0]];
-  win.wA = 0.07; win.p1 = -Math.PI / 2 - win.w1 * 0.6 * D;
-  G.script = [];
-  if (n >= 3) {
-    const decoy = G.racers[G.order[1 + Math.floor(Math.random() * Math.min(n - 1, 4))]];
-    decoy.wA = 0.075; decoy.p1 = Math.PI / 2 - decoy.w1 * 0.68 * D;
-    if (Math.random() < 0.75) G.script.push({ t: D * 0.7, type: enabledOf(['lightning', 'trap', 'laser']), id: decoy.id });
-  }
-  if (Math.random() < 0.65) {
-    G.script.push({ t: D * rand(0.42, 0.5), type: enabledOf(['lightning', 'trap', 'puddle', 'laser']), id: win.id });
-    G.script.push({ t: D * rand(0.58, 0.63), type: G.settings.events.bonus ? 'bonus' : null, id: win.id });
-  }
-  G.script = G.script.filter((s) => s.type).sort((a, b) => a.t - b.t);
-}
 
 function resetRace() {
   P.length = 0; G.items = []; G.hz = []; G.decals = []; G.ft = []; G.spots = [];
   G.finishCount = 0; G.t = 0; G.ts = 1; G.tsT = 1; G.slow = 0; G.flash = 0; G.dark = 0; G.shake = 0;
   G.flags = {}; G.leaderId = -1; G.lastLeadMsg = -9; G.lead = 0; G.finishWait = 0;
+  G.chapter = -1; G.chapCard = null; G.weather = ''; G.chapSub = ''; G.posTimer = 0; G.snaps = []; G.stats = {}; G.beats = []; G.narr = []; G.stormT = 0;
   G.cam.x = W / 2; G.cam.y = H / 2; G.cam.z = 1;
-  for (const r of G.racers) { Object.assign(r, { a: 0, P: 0, debt: 0, fx: null, v: 0, finished: false, place: 0, finishT: 0, tagT: 0, lastHit: -9 }); }
+  for (const r of G.racers) { Object.assign(r, { a: 0, P: 0, debt: 0, fx: null, v: 0, finished: false, place: 0, finishT: 0, tagT: 0, lastHit: -9, pos: r.id + 1, bestPos: 99, leadT: 0 }); }
 }
 
 /* ---------- events ---------- */
@@ -1279,10 +1291,11 @@ function weightedPick(arr, wf) {
   for (let i = 0; i < arr.length; i++) { u -= ws[i]; if (u <= 0) return arr[i]; }
   return arr[arr.length - 1];
 }
-function randomEvent() {
-  const types = EV.filter((k) => G.settings.events[k]);
+function randomEvent(chW) {
+  let types = EV.filter((k) => G.settings.events[k] && chW && chW[k]), wf = (k) => chW[k];
+  if (!types.length) { types = EV.filter((k) => G.settings.events[k]); wf = (k) => EVW[k]; }
   if (!types.length) return;
-  const type = weightedPick(types, (k) => EVW[k]);
+  const type = weightedPick(types, wf);
   const cand = G.racers.filter((r) => canTarget(r, type, false));
   if (!cand.length) return;
   let lo = 1, hi = 0, sum = 0;
@@ -1295,6 +1308,7 @@ function laneSpan(r, k) { return [Math.max(0, r.lane - k), Math.min(G.racers.len
 function triggerEvent(type, r) {
   const s = L.size;
   r.lastHit = G.t; r.tagT = 2.4;
+  G.stats[type] = (G.stats[type] || 0) + 1;
   switch (type) {
     case 'lightning':
       G.hz.push({ type, r, t: 0, phase: 'warn', warn: 0.75, cx: r.x, cy: Math.max(cloudSize()[1] * 0.5 + 8, L.skyH * 0.52) });
@@ -1421,11 +1435,13 @@ function finishRacer(r) {
 function raceUpdate(dt) {
   const t = G.t, D = G.D;
   if (G.phase === 'race') {
+    const ci = chapterAt(t); if (ci !== G.chapter) enterChapter(ci);
     while (G.script.length && G.script[0].t <= t) {
       const sc = G.script.shift(), r = G.racers[sc.id];
-      if (r && canTarget(r, sc.type, true)) triggerEvent(sc.type, r);
+      if (r && canTarget(r, sc.type, true)) { triggerEvent(sc.type, r); if (sc.beat) G.beats.push({ beat: sc.beat, id: r.id, type: sc.type, t }); }
     }
-    if (t >= G.nextEv && t < D * 0.74) { G.nextEv = t + G.gap * rand(0.6, 1.4); randomEvent(); }
+    const ch = CHAPTERS[G.chapter];
+    if (t >= G.nextEv && t < D * 0.76) { G.nextEv = t + ch.gap * G.gap * rand(0.6, 1.4); randomEvent(ch.types); }
   }
   let lead = 0, leader = null;
   for (const r of G.racers) {
@@ -1459,18 +1475,10 @@ function raceUpdate(dt) {
     }
   }
   G.lead = Math.max(G.lead, lead);
-  // commentary on the lead
-  if (G.phase === 'race' && leader) {
-    if (leader.id !== G.leaderId) {
-      if (G.leaderId >= 0 && t > 2.5 && t - G.lastLeadMsg > 3.2 && !G.busyMsg) { say('lead', [leader]); G.lastLeadMsg = t; }
-      G.leaderId = leader.id;
-    }
-    if (!G.flags.half && lead > 0.5) { G.flags.half = true; say('half', [leader]); }
-    if (!G.flags.final && lead > 0.84) { G.flags.final = true; say('final', []); Sound.crowdLevel(0.2); }
-  }
+  storyTick(dt, leader);
   // photo finish slow motion
   const w = G.racers[G.order[0]], s2 = G.order.length > 1 ? G.racers[G.order[1]] : null;
-  if (G.phase === 'race' && !G.flags.photo && !w.finished && w.a > 0.972 && s2 && Math.abs(w.a - s2.a) < 0.03) {
+  if (G.phase === 'race' && !G.flags.photo && !w.finished && w.T - t < 0.9 && s2 && Math.abs(w.a - s2.a) < 0.03) {
     G.flags.photo = true; G.tsT = REDUCED ? 0.6 : 0.3; say('photo', []); Sound.sfx.roll(); Sound.crowdLevel(0.3);
   }
   if (G.flags.photo && w.finished && t - w.finishT > 0.35) G.tsT = 1;
@@ -1505,7 +1513,7 @@ function update(dtr) {
     if (G.cd <= 0) { G.cd = 0; G.phase = 'race'; G.t = 0; G.goT = 0.9; Sound.sfx.go(); Sound.crowdLevel(0.13); say('go', []); }
     else if (nowN !== prev) Sound.sfx.beep();
   }
-  if (G.phase === 'race' || G.phase === 'finish' || G.phase === 'done') { G.t += dt; raceUpdate(dt); }
+  if (G.phase === 'race' || G.phase === 'finish' || G.phase === 'done') { G.t += dt; raceUpdate(dt); weatherTick(dt); }
   if (G.phase === 'finish') { G.finishWait -= dtr; if (G.finishWait <= 0) showResult(); }
   const s = L.size;
   for (const r of G.racers) {
@@ -1572,6 +1580,185 @@ function runnerState(r) {
   return o;
 }
 
+/* ---------- story: chapters, roles, weather, narration ---------- */
+const CHAPTERS = [
+  { from: 0, key: 'start', no: 'CHAPTER 1', title: '힘찬 출발', sub: '', types: { bonus: 2, puddle: 1 }, gap: 3.4, icon: 'flag', color: '#ffffff' },
+  { from: 0.12, key: 'rain', no: 'CHAPTER 2', title: '소나기 구간', sub: '빗물 고인 트랙, 물웅덩이와 돌풍을 조심하세요', types: { puddle: 5, gust: 4, bonus: 1 }, gap: 1.45, icon: 'puddle', color: '#47a6ff' },
+  { from: 0.32, key: 'storm', no: 'CHAPTER 3', title: '번개 폭풍', sub: '먹구름이 몰려옵니다. 번개를 피하세요', types: { lightning: 6, gust: 2, bonus: 1 }, gap: 1.5, icon: 'lightning', color: '#8fe9ff' },
+  { from: 0.52, key: 'drone', no: 'CHAPTER 4', title: '드론 습격', sub: '레이저 드론 편대가 트랙 위로 날아듭니다', types: { laser: 6, lightning: 1, bonus: 1 }, gap: 1.6, icon: 'laser', color: '#ff3d6e' },
+  { from: 0.7, key: 'gold', no: 'CHAPTER 5', title: '황금 함정 지대', sub: '함정 사이에 숨은 선물상자를 잡아야 합니다', types: { trap: 4, bonus: 4, puddle: 1 }, gap: 1.2, icon: 'bonus', color: '#ffc83d' },
+  { from: 0.82, key: 'final', no: 'FINAL', title: '마지막 직선', sub: '이제 누구도 막을 수 없습니다', types: {}, gap: 99, icon: 'run', color: '#ffc83d' },
+];
+const EV_NAME = { lightning: '번개', laser: '레이저', gust: '돌풍', puddle: '물웅덩이', trap: '함정', bonus: '보너스' };
+
+function chapterAt(t) { const u = t / G.D; let i = 0; CHAPTERS.forEach((c, k) => { if (u >= c.from) i = k; }); return i; }
+
+function enterChapter(i) {
+  const ch = CHAPTERS[i];
+  G.chapter = i; G.weather = ch.key;
+  G.chapCard = { i, t: i === 0 ? -1.0 : 0 };
+  G.nextEv = Math.min(G.nextEv, G.t + (i === 0 ? 2.5 : 0.9));
+  let sub = ch.sub;
+  if (i === 0) {
+    const f = G.roles && G.roles.fav;
+    sub = f && G.settings.showTickets ? `우승 후보는 추첨권 최다 ${f.name}` : `${G.racers.length}명, 운명의 레이스가 시작됩니다`;
+  }
+  G.chapSub = sub;
+  Sound.rainLevel(ch.key === 'rain' ? 0.2 : 0);
+  if (i > 0) { Sound.sfx.chapter(); sayText(`${ch.no}  ${ch.title}. ${sub}`, ch.icon); }
+  if (ch.key === 'storm') Sound.sfx.thunder();
+  if (ch.key === 'drone') Sound.sfx.siren();
+  if (ch.key === 'final') { Sound.crowdLevel(0.24); Sound.sfx.roll(); }
+}
+
+/* plan: where each runner should be at time t. Finish times follow the drawn order;
+   story bumps (lead runs, slumps) are added mid-race and fade out before the final straight. */
+function plan(r, t) {
+  const base = gfun(t) / r.gT, e = envelope(t);
+  if (!e) return base;
+  let w = r.wA * (Math.sin(r.w1 * t + r.p1) + 0.25 * Math.sin(r.w2 * t + r.p2)) / 1.25;
+  for (const b of r.bumps) { const x = (t - b.c) / b.s; w += b.a * Math.exp(-0.5 * x * x); }
+  return base + e * w;
+}
+
+function planRace() {
+  const n = G.racers.length, D = G.D, ds = D / 32;
+  G.seed = cryptoSeed();
+  G.order = drawOrder(G.racers.map((r) => r.tickets), G.seed);
+  let T = D;
+  G.order.forEach((idx, rank) => {
+    const r = G.racers[idx];
+    if (rank === 1) T += rand(0.2, 0.45) * Math.min(ds, 1.4);
+    else if (rank === 2) T += rand(0.25, 0.6) * Math.min(ds, 1.4);
+    else if (rank > 2) T += rand(0.15, 0.6) * (n > 30 ? 0.55 : 1) * ds;
+    r.T = T; r.gT = gfun(T); r.rank = rank; r.bumps = [];
+    r.wA = rand(0.03, 0.055); r.w1 = TAU / (D * rand(0.6, 1.0)); r.p1 = rand(0, TAU);
+    r.w2 = TAU / (D * rand(0.3, 0.42)); r.p2 = rand(0, TAU);
+  });
+  // story roles (picked after the fair draw; they never change the drawn order)
+  const byRank = G.order.map((i) => G.racers[i]), win = byRank[0];
+  const roles = { win, decoy: null, under: null, fav: G.racers.reduce((b, r) => (r.tickets > b.tickets ? r : b), G.racers[0]) };
+  if (n >= 3) roles.decoy = byRank[1 + Math.floor(Math.random() * Math.min(n - 1, 3))];
+  if (n >= 5) {
+    const pool = byRank.slice(3).filter((r) => r !== roles.decoy), minT = Math.min(...pool.map((r) => r.tickets));
+    const lows = pool.filter((r) => r.tickets === minT); roles.under = lows[Math.floor(Math.random() * lows.length)];
+  }
+  // three story templates so the mid-race leader is not always the loser
+  const tpl = n < 3 ? 'A' : weightedPick(['A', 'B', 'C'], (k) => ({ A: 55, B: 25, C: 20 })[k]);
+  G.tpl = tpl;
+  if (tpl === 'B') roles.decoy = win;
+  if (tpl === 'C') roles.decoy = null;
+  roles.chaser = n >= 2 ? byRank[1] : null;
+  G.roles = roles;
+  const bump = (r, c, s, a) => r.bumps.push({ c: c * D, s: s * D, a });
+  const underAmp = roles.under ? 0.11 + Math.min(0.08, 0.4 * (roles.under.T - D) / D) : 0;
+  const sc = [];
+  const add = (f, type, r, beat) => { if (r && type) sc.push({ t: f * D, type, id: r.id, beat }); };
+  const bonusOk = G.settings.events.bonus ? 'bonus' : null;
+  if (roles.under) { roles.under.wA = 0.02; add(0.27, bonusOk, roles.under, 'under_boost'); }
+  if (tpl === 'A') {        // comeback: winner slumps, a rival runs away, winner fights back
+    win.wA = 0.025; bump(win, 0.42, 0.11, -0.055);
+    if (roles.decoy) { roles.decoy.wA = 0.025; bump(roles.decoy, 0.42, 0.13, 0.075); }
+    if (roles.under) bump(roles.under, 0.35, 0.1, underAmp);
+    add(0.41, enabledOf(['lightning', 'trap', 'laser']), win, 'win_hit');
+    if (roles.decoy) { add(0.6, enabledOf(['laser', 'lightning', 'trap']), roles.decoy, 'decoy_hit'); add(0.73, enabledOf(['trap', 'puddle', 'lightning']), roles.decoy, null); }
+    add(0.69, bonusOk, win, 'win_boost');
+  } else if (tpl === 'B') { // front-runner: winner leads mid-race, gets hit, holds on against a late chaser
+    win.wA = 0.025; bump(win, 0.42, 0.13, 0.075);
+    if (roles.chaser) { roles.chaser.wA = 0.025; bump(roles.chaser, 0.45, 0.11, -0.04); add(0.69, bonusOk, roles.chaser, 'chase_boost'); }
+    if (roles.under) bump(roles.under, 0.35, 0.1, underAmp);
+    add(0.6, enabledOf(['laser', 'lightning', 'trap']), win, 'win_hit');
+    add(0.73, enabledOf(['puddle', 'trap']), win, null);
+  } else {                  // chaos: no runaway leader, the dark horse goes wild
+    win.wA = 0.03; bump(win, 0.4, 0.1, -0.03);
+    if (roles.under) { bump(roles.under, 0.38, 0.12, underAmp + 0.03); add(0.45, bonusOk, roles.under, null); }
+    if (roles.fav && roles.fav !== win) add(0.5, enabledOf(['lightning', 'laser', 'trap']), roles.fav, 'fav_hit');
+    if (Math.random() < 0.5) add(0.69, bonusOk, win, 'win_boost');
+  }
+  G.script = sc.sort((a, b) => a.t - b.t);
+  // narration that only fires when the race actually looks that way
+  G.narr = [
+    { t: 0.2 * D, fn: () => { const d = roles.decoy; if (d && d.pos === 1) { say('decoy_lead', [d]); return true; } return false; } },
+    { t: 0.36 * D, fn: () => { const u = roles.under; if (u && u.pos <= 3) { say(G.settings.showTickets ? 'under_lead' : 'under_lead_nt', [u]); return true; } return false; } },
+    { t: 0.62 * D + 1.4, fn: () => { const d = roles.decoy; if (d && G.t - d.lastHit < 3) { say('decoy_hit', [d]); return true; } return false; } },
+    { t: 0.66 * D, fn: () => climberLine() },
+    { t: 0.78 * D, fn: () => climberLine() },
+  ];
+}
+function climberLine() {
+  const old = G.snaps.find((s) => G.t - s.t >= 5.5 && G.t - s.t <= 8);
+  if (!old) return false;
+  let best = null, gain = 1;
+  for (const r of G.racers) { const p0 = old.pos[r.id]; if (p0 && p0 - r.pos > gain) { gain = p0 - r.pos; best = r; } }
+  if (!best) return false;
+  say('climber', [best], gain); return true;
+}
+
+function storyTick(dt, leader) {
+  if (G.phase !== 'race') return;
+  const t = G.t;
+  if (leader) leader.leadT += dt;
+  G.posTimer -= dt;
+  if (G.posTimer <= 0) {
+    G.posTimer = 0.25;
+    const list = G.racers.slice().sort((a, b) => (b.finished - a.finished) || (a.finished && b.finished ? a.place - b.place : b.a - a.a));
+    list.forEach((r, i) => { r.pos = i + 1; if (t > 3) r.bestPos = Math.min(r.bestPos, i + 1); });
+    if (!G.snaps.length || t - G.snaps[G.snaps.length - 1].t >= 1) {
+      const pos = {}; G.racers.forEach((r) => { pos[r.id] = r.pos; });
+      G.snaps.push({ t, pos }); if (G.snaps.length > 12) G.snaps.shift();
+    }
+  }
+  if (G.narr.length && t >= G.narr[0].t) {
+    if (!G.busyMsg) { G.narr[0].fn(); G.narr.shift(); }
+    else if (t > G.narr[0].t + 3) G.narr.shift();
+  }
+  if (leader && leader.id !== G.leaderId) {
+    if (G.leaderId >= 0 && t > 2.5 && t - G.lastLeadMsg > 4.5 && !G.busyMsg) { say('lead', [leader]); G.lastLeadMsg = t; }
+    G.leaderId = leader.id;
+  }
+  if (!G.flags.half && G.lead > 0.5 && leader && !G.busyMsg) { G.flags.half = true; say('half', [leader]); }
+}
+
+function weatherTick(dt) {
+  if (G.phase !== 'race' && G.phase !== 'finish') return;
+  if (G.chapCard) { G.chapCard.t += dt; if (G.chapCard.t > 2.9) G.chapCard = null; }
+  const w = G.weather;
+  if (w === 'rain') {
+    G.darkT = Math.max(G.darkT, 0.14);
+    const n = Math.round(W / 130);
+    for (let i = 0; i < n; i++) emit({ kind: 'rain', x: rand(-60, W + 60), y: rand(-20, H), vx: -240, vy: 1150, life: rand(0.12, 0.22), size: 1.5, color: 'rgba(200,222,255,.7)' });
+    if (Math.random() < 0.5) emit({ kind: 'ring', x: rand(L.startX, W), y: rand(L.trackTop, L.trackBot), size: 1.5, grow: 9, flat: 0.35, life: 0.35, color: 'rgba(200,230,255,.6)' });
+  } else if (w === 'storm') {
+    G.darkT = Math.max(G.darkT, 0.24);
+    G.stormT = (G.stormT || 0) - dt;
+    if (G.stormT <= 0) { G.stormT = rand(2.2, 3.8); G.flash = Math.max(G.flash, 0.16); setTimeout(() => Sound.sfx.thunder(), 250); }
+  } else if (w === 'gold') {
+    if (Math.random() < 0.5) emit({ kind: 'star', x: rand(L.startX, W), y: L.trackTop + rand(-20, 20), vx: rand(-20, 20), vy: rand(60, 140), life: rand(0.8, 1.6), size: rand(2, 4), color: '#ffd24a' });
+  }
+}
+
+function buildHighlights() {
+  const out = [], R = G.roles || {}, win = G.racers[G.order[0]];
+  const hit = G.beats.find((b) => b.beat === 'win_hit' && b.id === win.id);
+  const boost = G.beats.find((b) => b.beat === 'win_boost' && b.id === win.id);
+  const chase = G.beats.find((b) => b.beat === 'chase_boost');
+  const favHit = G.beats.find((b) => b.beat === 'fav_hit');
+  if (G.tpl === 'B') out.push([hit ? hit.type : 'run', hit ? `${josa(EV_NAME[hit.type], '을/를')} 맞고도 선두를 지켜낸 ${win.name}, 우승` : `중반부터 끝까지 앞서간 ${win.name}, 우승`]);
+  else if (hit && boost) out.push(['bonus', `${josa(EV_NAME[hit.type], '을/를')} 맞고도 선물상자로 역전한 ${win.name}, 우승`]);
+  else if (hit) out.push([hit.type, `${josa(EV_NAME[hit.type], '을/를')} 맞고도 끝까지 달린 ${win.name}, 우승`]);
+  else if (boost) out.push(['bonus', `선물상자 부스터로 치고 나간 ${win.name}, 우승`]);
+  else out.push(['flag', `흔들림 없이 결승선을 밟은 ${win.name}, 우승`]);
+  if (chase) { const c = G.racers[chase.id]; out.push(['bonus', `막판 부스터로 추격한 ${c.name}, 아깝게 ${c.rank + 1}위`]); }
+  if (favHit) { const f = G.racers[favHit.id]; out.push([favHit.type, `우승 후보 ${f.name}, ${EV_NAME[favHit.type]}에 발목`]); }
+  const longest = G.racers.reduce((b, r) => (r.leadT > b.leadT ? r : b), G.racers[0]);
+  if (longest !== win && longest.leadT > 2) out.push(['run', `가장 오래 선두를 지킨 선수 ${longest.name} (${longest.leadT.toFixed(1)}초)`]);
+  else if (R.decoy && R.decoy !== win && R.decoy.leadT > 2) out.push(['run', `중반 레이스를 이끈 ${R.decoy.name} (${R.decoy.leadT.toFixed(1)}초 선두)`]);
+  if (R.under && R.under !== win && R.under.bestPos <= 3) out.push(['bonus', `${G.settings.showTickets ? `추첨권 ${R.under.tickets}장 ` : ''}다크호스 ${R.under.name}, 한때 ${R.under.bestPos}위까지`]);
+  const st = G.stats || {}, parts = EV.filter((k) => st[k]).map((k) => `${EV_NAME[k]} ${st[k]}회`);
+  if (parts.length) out.push(['lightning', `오늘의 트랙: ${parts.join(', ')}`]);
+  return out;
+}
+
 /* ---------- commentary ---------- */
 const ICONS = {
   lightning: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z" fill="currentColor"/></svg>',
@@ -1602,6 +1789,11 @@ const LINES = {
   lead: ['선두 교체! {n:이/가} 맨 앞으로 나섭니다', '{n}, 선두로 치고 나왔습니다!'],
   half: ['200m 반환점 통과! 선두는 {n}'],
   final: ['마지막 직선! 끝까지 모릅니다', '결승선이 보입니다! 누가 웃을까요?'],
+  decoy_lead: ['{n:이/가} 빗길을 뚫고 단독 선두로 나섭니다', '{n}, 선두에서 독주 체제를 굳힙니다!'],
+  under_lead: ['추첨권 {tk}장의 반란! {n:이/가} 선두권으로 뛰어오릅니다', '다크호스 등장! 추첨권 {tk}장 {n:이/가} 상위권을 위협합니다'],
+  under_lead_nt: ['다크호스 등장! {n:이/가} 선두권으로 뛰어오릅니다'],
+  decoy_hit: ['독주하던 {n}, 여기서 발목이 잡힙니다!', '{n}의 독주에 제동이 걸렸습니다!'],
+  climber: ['{n:이/가} 무섭게 추격합니다. 순위 {gain}계단 상승!', '{n}, 뒤에서부터 {gain}명을 제쳤습니다!'],
   photo: ['초접전! 사진 판독 들어갑니다'],
   finish1: ['{n}, 1등으로 골인!'],
   finishN: ['{n}, {place}등으로 들어옵니다'],
@@ -1618,12 +1810,16 @@ function fillLine(tpl, rs, extra) {
     .replace(/\{n\}/g, n)
     .replace(/\{list\}/g, () => { const a = rs.map((r) => r.name); return a.length > 3 ? a.slice(0, 3).join(', ') + ` 외 ${a.length - 3}명` : a.join(', '); })
     .replace(/\{count\}/g, String(G.racers.length))
+    .replace(/\{tk\}/g, rs[0] ? String(rs[0].tickets) : '')
+    .replace(/\{gain\}/g, String(extra || ''))
     .replace(/\{place\}/g, String(extra || ''));
 }
 function say(key, rs, extra) {
   const arr = LINES[key]; if (!arr) return;
   const text = fillLine(arr[Math.floor(Math.random() * arr.length)], rs || [], extra);
-  const type = LINE_TYPE[key] || 'flag';
+  sayText(text, LINE_TYPE[key] || 'flag');
+}
+function sayText(text, type) {
   if (type !== 'run') G.busyUntil = G.time + 1.6;
   const tk = $('ticker');
   $('tkIcon').innerHTML = ICONS[type];
@@ -1636,7 +1832,7 @@ function say(key, rs, extra) {
 const SAMPLE = ['김하늘\t8', '이서준\t5', '박지민\t12', '최유나\t3', '정민호\t7', '강소라\t4', '조은비\t9', '윤태양\t2', '장미래\t6', '임도윤\t10', '한가람\t1', '오세영\t5'].join('\n');
 const DEFAULTS = {
   title: '12월 마감 럭키 레이스', list: SAMPLE, winners: 1, prizes: ['상품권 10만원', '커피 쿠폰 5매', '영화 예매권 2매'],
-  dur: 32, intensity: 'many', events: { lightning: true, laser: true, gust: true, puddle: true, trap: true, bonus: true },
+  dur: 60, intensity: 'many', events: { lightning: true, laser: true, gust: true, puddle: true, trap: true, bonus: true },
   showTickets: true, sound: true, music: true,
 };
 const SKEY = 'luckyrace.settings.v1', LKEY = 'luckyrace.log.v1';
@@ -1648,6 +1844,7 @@ let ROSTER = [];
     S = Object.assign(S, s);
     S.events = Object.assign({}, DEFAULTS.events, s.events || {});
     if (!Array.isArray(S.prizes)) S.prizes = DEFAULTS.prizes.slice();
+    if ([30, 60, 90].indexOf(S.dur) < 0) S.dur = 60;
   }
 })();
 function saveSettings() { store(SKEY, S); }
@@ -1731,7 +1928,9 @@ function beginRace() {
   resetRace(); planRace();
   G.phase = 'countdown'; G.cd = 3; G.nextEv = 1.5; G.goT = 0;
   Sound.sfx.beep(); Sound.crowdStart(); Sound.crowdLevel(0.07); if (S.music) Sound.musicStart();
-  say('ready', []);
+  const fav = G.roles && G.roles.fav;
+  if (fav && S.showTickets && G.racers.length >= 3) sayText(`출전 선수 ${G.racers.length}명. 우승 후보는 추첨권 최다 ${fav.name}`, 'flag');
+  else say('ready', []);
 }
 function showResult() {
   G.phase = 'done';
@@ -1750,6 +1949,13 @@ function showResult() {
   });
   const when = new Date();
   $('seedInfo').textContent = `추첨 시드 ${G.seed}  |  ${G.racers.length}명, 추첨권 합계 ${total}장  |  ${when.toLocaleString('ko-KR')}`;
+  const sb = $('storyBox'); sb.innerHTML = '';
+  buildHighlights().forEach(([type, text]) => {
+    const row = document.createElement('div'), ic = document.createElement('span');
+    ic.className = 'si'; ic.style.setProperty('--tc', TYPE_COLOR[type] || '#ffc83d'); ic.innerHTML = ICONS[type] || ICONS.flag;
+    const tx = document.createElement('span'); tx.textContent = text; row.appendChild(ic); row.appendChild(tx); sb.appendChild(row);
+  });
+  Sound.rainLevel(0);
   const left = G.racers.length - winners.length;
   $('btnNext').disabled = left < 2; $('btnNext').textContent = left < 2 ? '남은 인원이 부족합니다' : '당첨자 빼고 다음 레이스';
   const log = store(LKEY) || [];
@@ -1787,7 +1993,7 @@ function nextRace() {
   setTimeout(() => { if (G.phase === 'countdown') $('tkText').textContent = `${removed} 제외, ${left.length}명이 다시 출발선에 섰습니다`; }, 50);
 }
 function backToSetup() {
-  G.phase = 'idle'; Sound.musicStop(); Sound.crowdStop(); resetRace(); showOnly('setup'); refreshRoster(true);
+  G.phase = 'idle'; Sound.musicStop(); Sound.crowdStop(); Sound.rainLevel(0); resetRace(); showOnly('setup'); refreshRoster(true);
 }
 
 /* ---------- HUD ---------- */
@@ -1797,6 +2003,7 @@ function hudTick(dtr) {
   const w = G.racers[G.order[0]], t = w && w.finished ? w.finishT : G.t;
   $('hudTimer').innerHTML = t.toFixed(1) + '<small>s</small>';
   $('hudProg').style.width = (clamp(G.lead, 0, 1) * 100).toFixed(1) + '%';
+  $('hudChap').textContent = G.chapter >= 0 ? `${CHAPTERS[G.chapter].no}  ${CHAPTERS[G.chapter].title}` : '';
   const list = G.racers.slice().sort((a, b) => (b.finished - a.finished) || (a.finished && b.finished ? a.place - b.place : b.a - a.a));
   G.top5 = list.slice(0, 5);
   const k = W < 720 ? 3 : 5, key = list.slice(0, k).map((r) => r.id).join(',');
