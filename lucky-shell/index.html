@@ -251,7 +251,7 @@ h1 .bolt{color:#ff6b6b;text-shadow:0 5px 0 #8a1f1f,0 0 28px rgba(255,107,107,.45
       <div class="preview">
         <div class="pv-head"><h2>참가 명단</h2><span class="pv-sum" id="pvSum"></span></div>
         <div class="pv-list" id="pvList"></div>
-        <p class="fair">공정성: 우승자는 시작 직전에 브라우저 암호 난수로 정해지고, 컵 섞기는 그 결과를 보여주는 연출입니다. 우승 확률은 정확히 <b>본인 추첨권 ÷ 전체 추첨권</b>이며 오른쪽 % 그대로입니다. 섞는 동안 공은 눈속임 없이 실제로 그 컵 안에 있으니 끝까지 따라가면 맞힐 수 있습니다. 매 판의 시드와 결과는 추첨 기록에 남습니다.</p>
+        <p class="fair">공정성: 우승자는 시작 직전에 브라우저 암호 난수로 정해지고, 컵 섞기는 그 결과를 보여주는 연출입니다. 우승 확률은 정확히 <b>본인 추첨권 ÷ 전체 추첨권</b>이며 오른쪽 % 그대로입니다. 공은 섞는 동안 바꿔치기 없이 실제로 그 컵 안에 있습니다. 다만 빠른 속도에서는 두 컵이 서로 스쳐 지나갔는지, 가운데서 만났다가 되돌아갔는지 눈으로 가리기 어렵게 섞습니다. 매 판의 시드와 결과는 추첨 기록에 남습니다.</p>
         <div class="actions">
           <button class="btn primary" id="btnStart">게임 시작<span class="kbd">Space</span></button>
           <button class="btn ghost" id="btnLog">추첨 기록</button>
@@ -672,9 +672,11 @@ const SFX_LOOP = {};
 const LW = 1600, LH = 900, BASE_Y = 666, CUP_H = 196, BALL_R = 24, TABLE_TOP = 622, CARD_TOP = 700, CARD_H = 136;
 const SLOT_COL = ['#ff6b6b', '#4fb3ff', '#5fe0a1', '#ffc83d', '#c49bff'];
 const SPEED = {
-  normal: { moves: [12, 14, 16], final: 18, d0: 0.42, d1: 0.2 },
-  fast: { moves: [16, 19, 22], final: 26, d0: 0.28, d1: 0.12 },
-  pro: { moves: [22, 26, 30], final: 36, d0: 0.19, d1: 0.075 },
+  // cross: two cups pass each other at the same height; bounce: they meet and go back. Frame for frame the two look
+  // the same, so the eye cannot tell whether the cups swapped. cyc/multi move three or more cups at once.
+  normal: { moves: [12, 14, 16], final: 18, d0: 0.42, d1: 0.2, cross: 0.12, bounce: 0.06, cyc: 0.14, multi: 0.12 },
+  fast: { moves: [16, 19, 22], final: 26, d0: 0.28, d1: 0.12, cross: 0.32, bounce: 0.16, cyc: 0.22, multi: 0.28 },
+  pro: { moves: [22, 26, 30], final: 36, d0: 0.19, d1: 0.075, cross: 0.42, bounce: 0.22, cyc: 0.28, multi: 0.38 },
 };
 const ART = {};
 const artOK = (im) => !!(im && im.complete && im.naturalWidth);
@@ -702,30 +704,42 @@ function slotSpacing(n) { return Math.min(380, 1300 / n); }
 function slotX(i, n) { return LW / 2 + (i - (n - 1) / 2) * slotSpacing(n); }
 function shuffleArr(a, rng) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 function applyMove(occ, mv) {
-  if (mv.t === 'swap') { const t = occ[mv.a]; occ[mv.a] = occ[mv.b]; occ[mv.b] = t; }
+  if (mv.t === 'swap' || mv.t === 'cross') { const t = occ[mv.a]; occ[mv.a] = occ[mv.b]; occ[mv.b] = t; }
+  else if (mv.t === 'multi') { const old = occ.slice(); mv.pairs.forEach(([f, t]) => { occ[t] = old[f]; }); }
   else if (mv.t === 'cycle') {
     const [p0, p1, p2] = mv.ps, a = occ[p0], b = occ[p1], c = occ[p2];
     if (mv.dir > 0) { occ[p1] = a; occ[p2] = b; occ[p0] = c; } else { occ[p2] = a; occ[p0] = b; occ[p1] = c; }
   }
 }
-function planMoves(n, m, rng, d0, d1) {
+function planMoves(n, m, rng, d0, d1, sp) {
   const mv = [];
+  const pair = () => {
+    const a = Math.floor(rng() * n); let b;
+    if (n === 2) b = 1 - a;
+    else if (rng() < 0.7) b = a === 0 ? 1 : a === n - 1 ? n - 2 : a + (rng() < 0.5 ? -1 : 1);
+    else { do { b = Math.floor(rng() * n); } while (b === a); }
+    return [Math.min(a, b), Math.max(a, b)];
+  };
   for (let k = 0; k < m; k++) {
-    const d = lerp(d0, d1, m > 1 ? k / (m - 1) : 1) * (0.92 + rng() * 0.16), r = rng();
-    if (n >= 3 && k > 0 && r < 0.14) {
-      const ps = shuffleArr(Array.from({ length: n }, (_, i) => i), rng).slice(0, 3).sort((a, b) => a - b);
-      mv.push({ t: 'cycle', ps, dir: rng() < 0.5 ? 1 : -1, d: d * 1.25 });
-    } else if (k > 1 && r < 0.24) {
-      mv.push({ t: 'fake', a: Math.floor(rng() * n), d: d * 0.85 });
-    } else {
-      const a = Math.floor(rng() * n); let b;
-      if (n === 2) b = 1 - a;
-      else if (rng() < 0.7) b = a === 0 ? 1 : a === n - 1 ? n - 2 : a + (rng() < 0.5 ? -1 : 1);
-      else { do { b = Math.floor(rng() * n); } while (b === a); }
-      mv.push({ t: 'swap', a: Math.min(a, b), b: Math.max(a, b), front: rng() < 0.5 ? 0 : 1, d });
+    const d = lerp(d0, d1, m > 1 ? k / (m - 1) : 1) * (0.92 + rng() * 0.16);
+    if (k > 1 && rng() < 0.08) { mv.push({ t: 'fake', a: Math.floor(rng() * n), d: d * 0.85 }); continue; }
+    if (n >= 4 && k > 0 && rng() < sp.multi) {
+      // three to all cups move at once to new places
+      const size = Math.min(n, 3 + Math.floor(rng() * (n - 2))), ps = shuffleArr(Array.from({ length: n }, (_, i) => i), rng).slice(0, size);
+      let tg; do { tg = shuffleArr(ps.slice(), rng); } while (tg.some((t, i) => t === ps[i]));
+      mv.push({ t: 'multi', pairs: ps.map((p, i) => [p, tg[i]]), d: d * 1.3 }); continue;
     }
+    if (n >= 3 && k > 0 && rng() < sp.cyc) {
+      const ps = shuffleArr(Array.from({ length: n }, (_, i) => i), rng).slice(0, 3).sort((a, b) => a - b);
+      mv.push({ t: 'cycle', ps, dir: rng() < 0.5 ? 1 : -1, d: d * 1.25 }); continue;
+    }
+    const [a, b] = pair(), r = rng();
+    if (r < sp.bounce) mv.push({ t: 'bounce', a, b, d: d * 1.1 });
+    else if (r < sp.bounce + sp.cross) mv.push({ t: 'cross', a, b, d: d * 1.1 });
+    else mv.push({ t: 'swap', a, b, front: rng() < 0.5 ? 0 : 1, d });
   }
-  if (mv.length && mv[mv.length - 1].t === 'fake') mv[mv.length - 1] = { t: 'swap', a: 0, b: 1, front: 0, d: d1 };
+  const last = mv[mv.length - 1];
+  if (last && (last.t === 'fake' || last.t === 'bounce')) mv[mv.length - 1] = { t: 'swap', a: 0, b: 1, front: 0, d: d1 };
   return mv;
 }
 function planGame() {
@@ -744,7 +758,7 @@ function planGame() {
     r.last = k === rounds.length - 1; r.single = r.groups.every((g) => g.length === 1);
     let m = r.single ? sp.final : sp.moves[Math.min(k, sp.moves.length - 1)];
     if (r.n === 2) m = Math.max(6, Math.round(m * 0.7));
-    r.moves = planMoves(r.n, m, rng, r.single ? sp.d0 * 0.88 : sp.d0, r.single ? sp.d1 * 0.88 : sp.d1);
+    r.moves = planMoves(r.n, m, rng, r.single ? sp.d0 * 0.88 : sp.d0, r.single ? sp.d1 * 0.88 : sp.d1, sp);
     const occ = Array.from({ length: r.n }, (_, i) => i);
     r.moves.forEach((mv) => applyMove(occ, mv));
     r.ballCup = occ[r.win];                         // cup ids start equal to their slot, so this is also where the ball starts
@@ -846,6 +860,12 @@ function startMove(mv) {
   const n = G.R.n;
   const go = (c, to, arc, k) => { c.mv = { x0: c.x, x1: slotX(to, n), t: 0, d: mv.d, arc, k: k || 1 }; c.pos = to; };
   if (mv.t === 'swap') { const A = cupAt(mv.a), B = cupAt(mv.b), far = mv.b - mv.a; go(A, mv.b, mv.front === 0 ? 1 : -1, far); go(B, mv.a, mv.front === 0 ? -1 : 1, far); }
+  else if (mv.t === 'cross') { const A = cupAt(mv.a), B = cupAt(mv.b); go(A, mv.b, 0, 1); go(B, mv.a, 0, 1); A.mv.flat = B.mv.flat = true; }
+  else if (mv.t === 'bounce') {
+    const A = cupAt(mv.a), B = cupAt(mv.b), xa = slotX(mv.a, n), xb = slotX(mv.b, n);
+    A.mv = { x0: xa, x1: xb, t: 0, d: mv.d, arc: 0, k: 1, flat: true, bounce: true }; B.mv = { x0: xb, x1: xa, t: 0, d: mv.d, arc: 0, k: 1, flat: true, bounce: true };
+  }
+  else if (mv.t === 'multi') { const ps = mv.pairs.slice().sort((p, q) => p[0] - q[0]), cs = ps.map(([f]) => cupAt(f)); ps.forEach(([f, t], i) => go(cs[i], t, i % 2 ? -1 : 1, 1 + 0.4 * Math.abs(t - f))); }
   else if (mv.t === 'cycle') {
     const cs = mv.ps.map(cupAt), [p0, p1, p2] = mv.ps;
     if (mv.dir > 0) { go(cs[0], p1, 1, 1); go(cs[1], p2, 1, 1); go(cs[2], p0, -1, 1.6); }
@@ -862,7 +882,12 @@ function updateCups(dt) {
       const m = c.mv; m.t += dt;
       const u = clamp(m.t / m.d, 0, 1), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2, s = Math.sin(Math.PI * u);
       if (m.fake) { c.dy = -16 * s; c.tilt = Math.sin(u * TAU * 2) * 0.1; }
-      else {
+      else if (m.flat) {
+        // same height, size and tilt rule for both cups: a pass and a bounce draw the same frames
+        const f = m.bounce ? Math.min(e, 1 - e) : e, back = !!(m.bounce && e > 0.5);
+        c.x = m.x0 + (m.x1 - m.x0) * f; c.dy = -12 * s; c.sc = 1; c.z = 0;
+        c.tilt = ((m.x1 > m.x0) !== back ? 1 : -1) * 0.09 * s;
+      } else {
         const amp = 1 + 0.3 * (m.k - 1);
         c.x = lerp(m.x0, m.x1, e); c.dy = m.arc > 0 ? 24 * s * amp : -50 * s * amp; c.sc = 1 + (m.arc > 0 ? 0.07 : -0.1) * s; c.z = m.arc * s;
         c.tilt = (m.x1 > m.x0 ? 1 : -1) * 0.09 * s;
@@ -1003,7 +1028,7 @@ function drawBall(c, x, y, glow) {
   c.fillStyle = 'rgba(255,255,255,.85)'; drawStar(c, x + 1, y + 2, BALL_R * 0.42); c.fill();
 }
 function drawCups(c) {
-  const [cw] = cupSize(), list = G.cups.slice().sort((a, b) => a.z - b.z), canPick = G.phase === 'guess';
+  const [cw] = cupSize(), key = (c) => c.z - (c.mv && c.mv.flat ? c.x * 1e-5 : 0), list = G.cups.slice().sort((a, b) => key(a) - key(b)), canPick = G.phase === 'guess';
   // shadows
   for (const cp of G.cups) { const lift = cp.lift; c.fillStyle = `rgba(0,0,0,${0.32 - lift * 0.18})`; c.beginPath(); c.ellipse(cp.x, BASE_Y + 4, cw * 0.5 * (1 - lift * 0.25) * cp.sc, 14 * cp.sc, 0, 0, TAU); c.fill(); }
   // the ball sits on the table; it is only drawn while its cup is up
