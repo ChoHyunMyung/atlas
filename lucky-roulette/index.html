@@ -625,6 +625,25 @@ const Sound = (() => {
       nextT += SPB; step++;
     }
   }
+  /* a swinging lounge-jazz loop: walking bass, ride cymbal, comping seventh chords */
+  let style = 'rock';
+  const LSPB = 60 / 116 / 4, LROOT = [38, 43, 36, 45];
+  const LCH = [[65, 69, 72, 76], [65, 71, 74, 76], [64, 67, 71, 74], [61, 67, 70, 73]];
+  function scheduleLounge() {
+    if (!ac) return;
+    while (nextT < now() + 0.15) {
+      const s = step % 16, bar = Math.floor(step / 16) % 4, t0 = Math.max(0, nextT - now()), B = musicBus, I = intensity, sw = LSPB * 0.66;
+      const root = LROOT[bar], next = LROOT[(bar + 1) % 4];
+      if (s % 4 === 0) { const q = s / 4, n = [root, root + (bar === 0 ? 3 : 4), root + 7, next + (next > root ? -1 : 1)][q]; tone({ type: 'triangle', f: midi(n + 12), dur: LSPB * 3.6, vol: 0.2, t: t0, bus: B, attack: 0.01 }); tone({ f: midi(n), dur: LSPB * 3.2, vol: 0.12, t: t0, bus: B }); }
+      if (s % 4 === 0) noise({ t: t0, dur: 0.32, vol: 0.05 + (s % 8 === 4 ? 0.015 : 0), type: 'highpass', f: 7000, bus: B });
+      if (s === 6 || s === 14) noise({ t: t0 + sw, dur: 0.18, vol: 0.035, type: 'highpass', f: 7500, bus: B });
+      if (s === 4 || s === 12) noise({ t: t0, dur: 0.04, vol: 0.04, type: 'bandpass', f: 5000, q: 2, bus: B });
+      if (I >= 1 && (s === 2 || s === 10)) LCH[bar].forEach((m) => { tone({ f: midi(m), dur: 0.42, vol: 0.03, t: t0 + sw, bus: B, attack: 0.008 }); tone({ type: 'triangle', f: midi(m + 12), dur: 0.25, vol: 0.008, t: t0 + sw, bus: B }); });
+      if (I >= 1 && (s === 4 || s === 12)) noise({ t: t0, dur: 0.12, vol: 0.03, type: 'bandpass', f: 2400, q: 0.7, bus: B });
+      if (I >= 2 && s % 2 === 0) { const m = LCH[bar][(s / 2) % 4] + 12; tone({ type: 'sine', f: midi(m), dur: 0.2, vol: 0.02, t: t0 + (s % 4 === 2 ? sw : 0), bus: B }); }
+      nextT += LSPB; step++;
+    }
+  }
   function trackStart(offset) {
     trackStop(0.05); if (!ac || !trackBuf) return false;
     trackGain = ac.createGain(); trackGain.gain.value = 0.0001; trackGain.connect(master);
@@ -643,13 +662,14 @@ const Sound = (() => {
   return {
     whirLevel, init, sfx, play: (k, o) => (ac && enabled ? play(k, o || {}) : false), loopLevel: (k, v, rate) => (enabled ? loopLevel(k, v, rate) : loopLevel(k, 0)), loopsStop, hasSample: (k) => !!SMP[k], crowdStart, crowdLevel, crowdStop, rainLevel, rotorLevel, engineLevel,
     setIntensity(n) { intensity = n; },
+    setStyle(v) { style = v === 'lounge' ? 'lounge' : 'rock'; },
     loadTrack(ab) { init(); if (!ac) return Promise.reject(new Error('no audio')); return new Promise((res, rej) => ac.decodeAudioData(ab, (b) => { trackBuf = b; res(b.duration); }, rej)); },
     clearTrack() { trackStop(0.2); trackBuf = null; },
     hasTrack() { return !!trackBuf; },
     musicStart(opts) {
       if (!ac) return;
       if (trackBuf) { if (seqTimer) { clearInterval(seqTimer); seqTimer = null; } trackStart(opts && opts.offset); return; }
-      if (seqTimer) return; step = 0; nextT = now() + 0.05; intensity = 0; seqTimer = setInterval(schedule, 25);
+      if (seqTimer) return; step = 0; nextT = now() + 0.05; intensity = 0; seqTimer = setInterval(style === 'lounge' ? scheduleLounge : schedule, 25);
     },
     musicStop(fade) { if (seqTimer) { clearInterval(seqTimer); seqTimer = null; } trackStop(fade || 0.1); },
     setEnabled(v) { enabled = !!v; if (master) master.gain.setTargetAtTime(enabled ? 0.9 : 0, now(), 0.05); },
@@ -726,101 +746,120 @@ function pocketAt(rel) { const a = wrap(rel); return G.pockets.find((p) => a >= 
 function planSpin() {
   const ps = G.players, S0 = G.settings, k = (S0.spin || 14) / 14, dt = 1 / 120;
   G.seed = cryptoSeed(); G.order = drawOrder(ps.map((p) => p.tickets), G.seed); G.winner = G.order[0];
-  const mine = G.pockets.filter((p) => p.id === G.winner);
-  const pk = mine[Math.floor(Math.random() * mine.length)], pw = pk.a1 - pk.a0, n = G.pockets.length;
+  const n = G.pockets.length, mine = G.pockets.filter((p) => p.id === G.winner);
+  const pk = mine[Math.floor(Math.random() * mine.length)], pw = pk.a1 - pk.a0;
   const alpha = pk.mid + (Math.random() - 0.5) * pw * 0.4;
   G.target = pk;
-  const nextP = G.pockets[(pk.i + 1) % n], prevP = G.pockets[(pk.i - 1 + n) % n];
-  const offB = wrap(nextP.mid - alpha) || pw, offA = wrap(alpha - prevP.mid) || pw, W1 = TAU / Math.max(8, n);
-  const nm = (p) => G.players[p.id].name;
-  const tL0 = 0.15, t0 = 0.95, tDrop = 7.0 * k, tLand = tDrop + 1.1;
-  // ---- in the pocket ring: fast bounces across several names, then a scripted near miss, sometimes a wobble on a fret
-  const steps = [];
-  const fr = [3.0, 2.3, 1.8, 1.4, 1.1].concat(k > 1.1 ? [0.9] : []);
-  fr.forEach((f, i) => steps.push({ d: f * W1 * (0.85 + Math.random() * 0.3), dur: [0.3, 0.3, 0.32, 0.34, 0.36, 0.38][i], h: [26, 20, 16, 13, 11, 9][i], kind: 'hop', fast: true }));
-  const scen = Math.random() < 0.34 ? 'S1' : Math.random() < 0.5 ? 'S2' : 'S3';
-  let start;
-  if (scen === 'S1') { start = offB; steps.push({ d: offB, dur: 0.6, h: 9, pause: 0.95, kind: 'hop', say: [`${nm(nextP)} 칸에서 멈추나요?`, '멈췄나?'], go: ['앗! 한 칸 더 굴러갑니다!', 'ooh'] }); }
-  else if (scen === 'S2') { start = -offA; steps.push({ d: -offA, dur: 0.65, h: 11, pause: 0.9, kind: 'hop', say: [`${nm(prevP)} 칸에 들어갔습니다... 이대로 끝?`, '멈췄나?'], go: ['앗! 거꾸로 튑니다!', 'ooh'] }); }
-  else {
-    start = 0;
-    steps.push({ d: offA, dur: 0.45, h: 15, pause: 0.85, kind: 'hop', say: [`${nm(pk)} 칸! 이대로 당첨?!`, '들어갔다!', 'cheer'], go: ['튀어나왔다!', 'aww'] });
-    steps.push({ d: -offA, dur: 0.65, h: 11, pause: 0.7, kind: 'hop', say: [`${nm(prevP)} 칸으로 넘어갔습니다...`, '아깝다~'], go: ['다시 돌아갑니다!!', 'ooh'] });
-  }
-  const wob = Math.random() < 0.55;
-  if (wob) {
-    const last = steps[steps.length - 1], fb = last.d > 0 ? wrap(pk.a1 - alpha) : -wrap(alpha - pk.a0);
-    last.d -= fb; steps.push({ d: fb, dur: 1.25, h: 0, kind: 'wobble', say: ['칸 경계에서 흔들흔들...', '두근두근'] });
-  }
-  const sumD = steps.reduce((a, st) => a + st.d, 0) - (start);
-  const psiLand = alpha + start + steps.filter((st, i) => i < fr.length).reduce((a, st) => a + st.d, 0);
-  // positions: walk forward from the landing point; every step subtracts its d
-  let pos = psiLand, tH = tLand;
-  steps.forEach((st) => { if (st.pause) tH += st.pause; st.t0 = tH; tH += st.dur; st.t1 = tH; st.p0 = pos; pos -= st.d; st.p1 = pos; });
-  steps[steps.length - 1].p1 = alpha;
-  const tSettle = tH, tStop = Math.max(tSettle + 4, 18 * k), tEnd = tStop + 0.5;
-  const N = Math.ceil(tEnd * 120) + 1, th = new Float64Array(N), ph = new Float64Array(N), rr = new Float64Array(N), vis = new Uint8Array(N);
-  // wheel
-  const w0 = 0.42 * TAU; let a = G.wheelA;
-  for (let i = 0; i < N; i++) { const t = i * dt; th[i] = a; const w = w0 * smooth(t / 0.8) * Math.pow(Math.max(0, 1 - t / tStop), 2) + (t < 0.8 ? 0.05 * TAU * (1 - t / 0.8) : 0); a += w * dt; }
-  // ball on the track, slow enough to follow by eye
-  const i0 = Math.round(t0 * 120), iD = Math.round(tDrop * 120), iL = Math.round(tLand * 120), dia = { u: 0.4 + Math.random() * 0.1 };
-  let b = 0;
-  for (let i = i0; i <= iL; i++) {
-    const t = i * dt; let wb;
-    if (i <= iD) wb = lerp(1.35, 0.5, Math.pow((t - t0) / (tDrop - t0), 0.8));
-    else { const u = (t - tDrop) / (tLand - tDrop); wb = lerp(0.5, 0.38, u) * (u > dia.u && u < dia.u + 0.12 ? 0.5 : 1); }
-    ph[i] = b; b -= wb * TAU * dt;
-  }
-  const phi0 = th[iL] + psiLand - ph[iL];
+  // the first stop is someone else's pocket a few pockets away; the dealer's skill then sends the ball round again
+  const others = G.pockets.filter((p) => p.id !== G.winner), gapOf = (p) => Math.min(Math.abs(p.i - pk.i), n - Math.abs(p.i - pk.i));
+  const far = others.filter((p) => gapOf(p) >= Math.min(3, Math.floor(n / 3))), pool = far.length ? far : others;
+  const F = pool[Math.floor(Math.random() * pool.length)], psiF = F.mid + (Math.random() - 0.5) * (F.a1 - F.a0) * 0.4;
+  G.fake = F;
+  const W1 = TAU / Math.max(8, n), hop = (f, dur, h, rad) => ({ d: f * W1 * (0.85 + Math.random() * 0.3), dur, h, rad });
+  const tL0 = 0.15, t0 = 0.95, tD1 = t0 + 4.0 * k, tL1 = tD1 + 1.0;
+  const hops1 = [hop(3.0, 0.32, 62, 24), hop(2.4, 0.3, 50, 18), hop(1.8, 0.3, 40, 14), hop(1.3, 0.32, 30, 10), hop(0.9, 0.36, 20, 8)];
+  let tH = tL1; hops1.forEach((h) => { h.t0 = tH; tH += h.dur; h.t1 = tH; });
+  const ext1 = hops1.reduce((a, h) => a + h.d, 0), tS1 = tH;
+  const tK = tS1 + 1.6 * Math.max(0.8, k), tBoost = tK + 1.0, tB = tK + 1.3, tT = tB + 0.85, tD2 = tT + 2.7 * k, tL2 = tD2 + 0.9;
+  const hops2 = [hop(2.2, 0.38, 84, 26), hop(1.2, 0.32, 46, 16), hop(0.6, 0.32, 22, 9)];
+  tH = tL2; hops2.forEach((h) => { h.t0 = tH; tH += h.dur; h.t1 = tH; });
+  let wob = null;
+  if (Math.random() < 0.5) { const fb = wrap(pk.a1 - alpha); hops2[hops2.length - 1].d -= fb; wob = { t0: tH, t1: tH + 1.2, fb }; tH += 1.2; }
+  const ext2 = hops2.reduce((a, h) => a + h.d, 0) + (wob ? wob.fb : 0);
+  const tSettle = tH, tStop = tSettle + 4, tEnd = tStop + 0.5;
+  const N = Math.ceil(tEnd * 120) + 1, th = new Float64Array(N), ph = new Float64Array(N), rr = new Float64Array(N), hh = new Float32Array(N), vis = new Uint8Array(N);
+  // wheel: a fast spin that winds down to the first stop, then the dealer's boost spins it up again
+  const W0 = 1.15 * TAU, tau = Math.max(1, tS1 / Math.log(1.15 / 0.1)), WB = 1.3 * TAU;
+  let a = G.wheelA;
   for (let i = 0; i < N; i++) {
+    const t = i * dt, w1 = W0 * smooth(t / 0.8) * Math.exp(-t / tau) + (t < 0.8 ? 0.05 * TAU * (1 - t / 0.8) : 0);
+    const wb = t < tBoost ? 0 : WB * smooth((t - tBoost) / 0.45) * Math.pow(Math.max(0, 1 - (t - tBoost) / (tStop - tBoost)), 1.6);
+    th[i] = a; a += (t < tBoost ? w1 : w1 * (1 - smooth((t - tBoost) / 0.3)) + wb) * dt;
+  }
+  // the ball jumps now and then while it rolls on the track
+  const jumps = [];
+  for (let j = 0; j < 3; j++) jumps.push({ t0: lerp(t0 + 0.8, tD1 - 0.8, (j + Math.random() * 0.6) / 3), dur: 0.36, h: 34 + Math.random() * 14 });
+  for (let j = 0; j < 2; j++) jumps.push({ t0: lerp(tT + 0.5, tD2 - 0.7, (j + Math.random() * 0.6) / 2), dur: 0.34, h: 44 + Math.random() * 12 });
+  const jumpH = (t) => { for (const j of jumps) if (t >= j.t0 && t <= j.t0 + j.dur) return j.h * Math.sin(Math.PI * (t - j.t0) / j.dur); return 0; };
+  const spiral = (u, dia, r1) => { let r = lerp(R.track, r1, u * u * (3 - 2 * u)); if (u > dia) r += 20 * Math.sin(Math.PI * clamp((u - dia) / 0.22, 0, 1)); return r; };
+  const bounceH = (u, dia, h) => (u > dia ? h * Math.sin(Math.PI * clamp((u - dia) / 0.26, 0, 1)) : 0);
+  // first run: launch to the pocket ring; the launch angle is solved so the hops end in the first-stop pocket
+  const i0 = Math.round(t0 * 120), iD1 = Math.round(tD1 * 120), iL1 = Math.round(tL1 * 120), dia1 = 0.4 + Math.random() * 0.1;
+  let b = 0;
+  for (let i = i0; i <= iL1; i++) {
+    const t = i * dt; let wbv;
+    if (i <= iD1) wbv = lerp(1.35, 0.55, Math.pow(clamp((t - t0) / (tD1 - t0), 0, 1), 0.8));
+    else { const u = clamp((t - tD1) / (tL1 - tD1), 0, 1); wbv = lerp(0.55, 0.42, u) * (u > dia1 && u < dia1 + 0.12 ? 0.5 : 1); }
+    ph[i] = b; b -= wbv * TAU * dt;
+  }
+  const phi0 = th[iL1] + psiF + ext1 - ph[iL1];
+  const psiHops = (t, list, start) => {
+    let psi = start, r = R.ball, h = 0;
+    for (let j = 0; j < list.length; j++) {
+      const st = list[j];
+      if (t < st.t0) break;
+      if (t <= st.t1) { const u = (t - st.t0) / st.dur, e = 1 - Math.pow(1 - u, 2); psi -= st.d * e; r = R.ball + st.rad * Math.sin(Math.PI * u) + (j === 0 ? 8 * (1 - u) : 0); h = st.h * Math.sin(Math.PI * u); return [psi, r, h]; }
+      psi -= st.d;
+    }
+    return [psi, r, h];
+  };
+  const iB = Math.round(tB * 120), iT = Math.round(tT * 120), iD2 = Math.round(tD2 * 120), iL2 = Math.round(tL2 * 120);
+  for (let i = 0; i <= iB; i++) {
     const t = i * dt;
     if (i < i0) { vis[i] = 0; ph[i] = phi0; rr[i] = R.track; continue; }
     vis[i] = 1;
-    if (i <= iL) {
+    if (i <= iL1) {
       ph[i] += phi0;
-      if (i <= iD) rr[i] = R.track + Math.sin(t * 13) * 1.2;
-      else {
-        const u = (t - tDrop) / (tLand - tDrop);
-        let r = lerp(R.track, R.ball + 8, u * u * (3 - 2 * u));
-        if (u > dia.u) r += 20 * Math.sin(Math.PI * clamp((u - dia.u) / 0.22, 0, 1));
-        rr[i] = r;
-      }
+      if (i <= iD1) { rr[i] = R.track + Math.sin(t * 13) * 1.2; hh[i] = jumpH(t); }
+      else { const u = clamp((t - tD1) / (tL1 - tD1), 0, 1); rr[i] = spiral(u, dia1, R.ball + 8); hh[i] = bounceH(u, dia1, 46); }
       continue;
     }
-    let psi = alpha, r = R.ball;
-    for (let j = 0; j < steps.length; j++) {
-      const st = steps[j];
-      if (t < st.t0) { psi = st.p0; r = R.ball; break; }
-      if (t <= st.t1) {
-        const u = (t - st.t0) / st.dur;
-        if (st.kind === 'wobble') {
-          // rocking on the fret, then tipping into the pocket
-          if (u < 0.72) { const v = u / 0.72; psi = st.p0 + 0.16 * W1 * Math.sin(v * TAU * 2.2) * (1 - 0.6 * v) * Math.sign(st.d || 1); r = R.ball + 6; }
-          else { const v = (u - 0.72) / 0.28, e = v * v * (3 - 2 * v); psi = lerp(st.p0, st.p1, e); r = R.ball + 6 * (1 - e); }
-        } else { const e = 1 - Math.pow(1 - u, 2); psi = lerp(st.p0, st.p1, e); r = R.ball + st.h * Math.sin(Math.PI * u) + (j === 0 ? 8 * (1 - u) : 0); }
-        break;
-      }
-      psi = st.p1;
-    }
-    ph[i] = th[i] + psi; rr[i] = r;
+    let [psi, r, h] = psiHops(t, hops1, psiF + ext1);
+    if (t > tS1) { psi = psiF; r = R.ball; h = 0; if (t > tK) { psi += 0.005 * Math.sin(t * 70); r += 1.6 * Math.sin(t * 55); h = 3 * Math.abs(Math.sin(t * 40)); } }
+    ph[i] = th[i] + psi; rr[i] = r; hh[i] = h;
   }
-  G.plan = { th, ph, rr, vis, N, tL0, t0, tDrop, tLand, tSettle, tStop, tEnd, steps, alpha, dia, scen, wob, phi0, iL };
+  // second run: speeds scaled so the ball ends just behind the real pocket
+  const dia2 = 0.4 + Math.random() * 0.1, rollW = (i) => lerp(1.6, 0.6, Math.pow(clamp((i * dt - tT) / (tD2 - tT), 0, 1), 0.9)), dropW = (i) => { const u = clamp((i * dt - tD2) / (tL2 - tD2), 0, 1); return lerp(0.6, 0.45, u) * (u > dia2 && u < dia2 + 0.12 ? 0.5 : 1); };
+  let Broll = 0, Bdrop = 0;
+  for (let i = iT; i < iD2; i++) Broll += rollW(i) * TAU * dt;
+  for (let i = iD2; i < iL2; i++) Bdrop += dropW(i) * TAU * dt;
+  const phiB = ph[iB], leap = -0.6, C = th[iL2] + alpha + ext2;
+  const X = wrap(leap - (C + Broll + Bdrop - phiB)), sc = 1 + X / Broll, phiT = phiB + leap;
+  for (let i = iB + 1; i <= iT; i++) { const u = (i - iB) / (iT - iB), e = u * u * (3 - 2 * u); vis[i] = 1; ph[i] = lerp(phiB, phiT, e); rr[i] = lerp(R.ball, R.track, e) + 26 * Math.sin(Math.PI * u); hh[i] = 170 * Math.sin(Math.PI * u); }
+  b = phiT;
+  for (let i = iT; i <= iL2; i++) {
+    const t = i * dt; vis[i] = 1; ph[i] = b;
+    if (i < iD2) { rr[i] = R.track + Math.sin(t * 13) * 1.2; hh[i] = jumpH(t); b -= sc * rollW(i) * TAU * dt; }
+    else { const u = clamp((t - tD2) / (tL2 - tD2), 0, 1); rr[i] = spiral(u, dia2, R.ball + 8); hh[i] = bounceH(u, dia2, 60); b -= dropW(i) * TAU * dt; }
+  }
+  const off = ph[iL2] - (th[iL2] + alpha + ext2);   // a whole number of turns
+  for (let i = iL2 + 1; i < N; i++) {
+    const t = i * dt; vis[i] = 1;
+    let [psi, r, h] = psiHops(t, hops2, alpha + ext2);
+    if (wob && t > wob.t0) {
+      const u = clamp((t - wob.t0) / (wob.t1 - wob.t0), 0, 1);
+      if (u < 0.72) { const v = u / 0.72; psi = alpha + wob.fb + 0.16 * W1 * Math.sin(v * TAU * 2.2) * (1 - 0.6 * v); r = R.ball + 6; h = 4 * Math.abs(Math.sin(v * TAU * 2.2)); }
+      else { const v = (u - 0.72) / 0.28, e = v * v * (3 - 2 * v); psi = lerp(alpha + wob.fb, alpha, e); r = R.ball + 6 * (1 - e); h = 0; }
+    }
+    if (t >= tSettle) { psi = alpha; r = R.ball; h = 0; }
+    ph[i] = th[i] + psi + off; rr[i] = r; hh[i] = h;
+  }
+  G.plan = { th, ph, rr, hh, vis, N, tL0, t0, tD1, tL1, tS1, tK, tBoost, tB, tT, tD2, tL2, tSettle, tStop, tEnd, alpha, phi0, wob: !!wob, tDrop: tD1, tLand: tL1 };
   // events
-  const ev = [{ t: tL0, k: 'throw' }, { t: t0, k: 'launch' }, { t: Math.min(2.6 * k, tDrop - 3), k: 'nomore' }, { t: tDrop - 1.6, k: 'slow' }, { t: tDrop, k: 'drop' }, { t: tDrop + dia.u * (tLand - tDrop), k: 'diamond' }, { t: tLand, k: 'land' }];
-  const firstPause = steps.find((st) => st.pause);
-  ev.push({ t: tDrop - 0.4, k: 'roll', d: (firstPause ? firstPause.t0 - firstPause.pause : tSettle) - (tDrop - 0.4) });
-  steps.forEach((st, j) => {
-    if (st.pause) { const ts = st.t0 - st.pause; ev.push({ t: ts + 0.04, k: 'pause', say: st.say }); for (let h = ts + 0.15; h < st.t0 - 0.1; h += 0.55) ev.push({ t: h, k: 'heart' }); ev.push({ t: st.t0, k: 'go', go: st.go }); }
-    if (st.kind === 'wobble') { ev.push({ t: st.t0, k: 'pause', say: st.say, quiet: true }); for (let h = st.t0 + 0.1; h < st.t1 - 0.2; h += 0.5) ev.push({ t: h, k: 'heart' }); }
-    ev.push({ t: st.t1, k: j === steps.length - 1 ? 'settle' : 'tick', v: st.fast ? 0.5 - j * 0.05 : 0.45 });
-  });
+  const ev = [{ t: tL0, k: 'throw' }, { t: t0, k: 'launch' }, { t: t0 + 1.4 * k, k: 'nomore' }, { t: tD1 - 1.2, k: 'slow' }, { t: tD1, k: 'drop' }, { t: tD1 + dia1 * (tL1 - tD1), k: 'diamond' }, { t: tL1, k: 'land' },
+    { t: tS1, k: 'stop1' }, { t: tK, k: 'skill' }, { t: tBoost, k: 'boost' }, { t: tB, k: 'super' }, { t: tT, k: 'track2' },
+    { t: tD2 - 1.3, k: 'roll', d: tSettle - (tD2 - 1.3) }, { t: tD2, k: 'drop2' }, { t: tD2 + dia2 * (tL2 - tD2), k: 'diamond' }, { t: tL2, k: 'land' }];
+  jumps.forEach((j) => ev.push({ t: j.t0 + j.dur, k: 'tick', v: 0.4 }));
+  hops1.forEach((h) => ev.push({ t: h.t1, k: 'tick', v: 0.45 }));
+  for (let h = tS1 + 0.25; h < tK - 0.1; h += 0.55) ev.push({ t: h, k: 'heart' });
+  hops2.forEach((h, j) => ev.push({ t: h.t1, k: j === hops2.length - 1 && !wob ? 'settle' : 'tick', v: 0.5 }));
+  if (wob) { ev.push({ t: wob.t0, k: 'wobble' }); for (let h = wob.t0 + 0.1; h < wob.t1 - 0.2; h += 0.5) ev.push({ t: h, k: 'heart' }); ev.push({ t: wob.t1, k: 'settle' }); }
   G.events = ev.sort((x, y) => x.t - y.t); G.ev = 0;
-  G.pauses = steps.filter((st) => st.pause).map((st) => [st.t0 - st.pause, st.t0]).concat(steps.filter((st) => st.kind === 'wobble').map((st) => [st.t0, st.t1]));
+  G.pauses = [[tS1, tB]].concat(wob ? [[wob.t0, wob.t1]] : []);
 }
 function sampleAt(t) {
   const P = G.plan, x = clamp(t * 120, 0, P.N - 1), i = Math.floor(x), f = x - i, j = Math.min(P.N - 1, i + 1);
-  return { th: lerp(P.th[i], P.th[j], f), ph: lerp(P.ph[i], P.ph[j], f), r: lerp(P.rr[i], P.rr[j], f), vis: P.vis[i] };
+  return { th: lerp(P.th[i], P.th[j], f), ph: lerp(P.ph[i], P.ph[j], f), r: lerp(P.rr[i], P.rr[j], f), h: lerp(P.hh[i], P.hh[j], f), vis: P.vis[i] };
 }
 
 /* ---------- effects ---------- */
@@ -837,7 +876,7 @@ function click(v, rate) { if (!Sound.play('click', { vol: v, rate: rate || rand(
 /* ---------- flow ---------- */
 function startSpin() {
   G.pockets = buildPockets(G.players); G.dirty = true; planSpin();
-  G.phase = 'spin'; G.t = 0; G.P = []; G.ft = []; G.champ = null; G.trail = []; G.winGlow = 0; G.live = ''; G.liveHist = []; G.camHold = 0; G.tension = 0;
+  G.phase = 'spin'; G.t = 0; G.P = []; G.ft = []; G.champ = null; G.trail = []; G.winGlow = 0; G.live = ''; G.liveHist = []; G.camHold = 0; G.tension = 0; G.banner = null; G.zap = null; G.boostT = 0; G.stopName = '';
   bubble(G.bossLine || '돌립니다!', 1.8); Sound.setIntensity(1); Sound.sfx.whoosh();
   sayText(`${G.players.length}명, 룰렛 칸 ${G.pockets.length}개. 추첨권 1장이 칸 1개입니다`, 'wheel');
 }
@@ -846,21 +885,29 @@ function visit() {
   const pk = pocketAt(G.ballA - G.wheelA), nm = G.players[pk.id].name, h = G.liveHist;
   if (h[h.length - 1] !== nm) { h.push(nm); if (h.length > 12) h.shift(); }
 }
+const DEALER_NAME = typeof RL_DEALER_NAME !== 'undefined' ? RL_DEALER_NAME : '';
+function banner(text, sub, col, dur) { G.banner = { text, sub, col: col || '#ffd24a', t: 0, dur: dur || 1.6 }; }
 function onEvent(e) {
-  if (e.k === 'land' || e.k === 'tick' || (e.k === 'pause' && !e.quiet) || e.k === 'settle') visit();
+  if (e.k === 'land' || e.k === 'tick' || e.k === 'stop1' || e.k === 'settle') visit();
+  const P = G.plan;
   switch (e.k) {
     case 'throw': Sound.sfx.whoosh(); bubble('공 들어갑니다!', 1.6); break;
-    case 'launch': click(0.6, 0.85); Sound.sfx.launch(); sayText('공이 트랙 위를 달립니다! 어느 칸에 떨어질까요', 'ball'); break;
+    case 'launch': click(0.6, 0.85); Sound.sfx.launch(); sayText('공이 트랙 위를 달립니다! 이름들이 휙휙 지나갑니다', 'ball'); break;
     case 'nomore': Sound.sfx.bell(); bubble('베팅 마감!', 2.2); sayText('No more bets! 이제 운명은 공에게 맡깁니다', 'wheel'); break;
-    case 'slow': sayText('공이 느려집니다... 곧 떨어집니다', 'ball'); Sound.setIntensity(0); break;
+    case 'slow': sayText('공이 느려집니다... 곧 떨어집니다', 'ball'); Sound.setIntensity(0); Sound.sfx.drumroll(Math.max(0.6, P.tS1 - e.t)); break;
     case 'roll': Sound.sfx.drumroll(Math.max(0.6, e.d)); break;
     case 'drop': Sound.sfx.ooh(0.35); bubble('떨어진다!', 1.4); sayText('떨어집니다! 이름 칸 사이를 튑니다', 'ball'); break;
-    case 'diamond': click(0.7, 0.75); G.shake = Math.max(G.shake, 0.12); break;
+    case 'diamond': click(0.7, 0.75); G.shake = Math.max(G.shake, 0.14); break;
     case 'land': click(0.6, 1.0); break;
     case 'tick': click(e.v || 0.45, rand(1.0, 1.3)); break;
-    case 'pause': if (!e.quiet) click(0.4, 1.1); if (e.say) { sayText(e.say[0], 'ball'); if (e.say[1]) bubble(e.say[1], 1.2); if (e.say[2] === 'cheer') Sound.sfx.cheer(0.35); } break;
+    case 'stop1': { const nm = G.players[G.fake.id].name; click(0.5, 1.05); Sound.sfx.cheer(0.35); bubble('멈췄다?!', 1.6); sayText(`${nm} 칸에 멈췄습니다! 이대로 당첨?!`, 'ball'); G.stopName = nm; break; }
     case 'heart': Sound.sfx.heart(); G.beat = 1; break;
-    case 'go': if (e.go) { sayText(e.go[0], 'ball'); if (e.go[1] === 'aww') Sound.play('aww', { vol: 0.5 }); else Sound.sfx.ooh(0.45); } click(0.45, 1.2); break;
+    case 'skill': Sound.sfx.laserCharge(); bubble(`${DEALER_NAME ? DEALER_NAME + ' ' : '딜러 '}스킬!`, 1.6); banner('DEALER SKILL', `${DEALER_NAME ? '딜러 ' + DEALER_NAME + '의 ' : '딜러 '}스킬 발동!`, '#c08bff', 1.2); G.zap = { t: 0, dur: 1.15 }; sayText(`잠깐! ${DEALER_NAME ? '딜러 ' + DEALER_NAME + '의 ' : '딜러 '}스킬 발동!`, 'star'); Sound.play('aww', { vol: 0.35 }); break;
+    case 'boost': Sound.sfx.lightning(); Sound.sfx.whoosh(); banner('BOOST!', '룰렛 재가속', '#ff7a3d', 1.2); G.flash = Math.max(G.flash, 0.45); G.shake = Math.max(G.shake, 0.55); G.boostT = 1.6; Sound.setIntensity(2); sayText('부스트! 룰렛이 다시 돕니다', 'wheel'); break;
+    case 'super': Sound.sfx.launch(); Sound.sfx.ooh(0.55); click(0.6, 0.8); bubble('간다!', 1.2); sayText('공이 다시 튀어 오릅니다!', 'ball'); break;
+    case 'track2': click(0.65, 0.85); banner('SUPER ACTION!', '공이 다시 트랙을 달립니다', '#ffd24a', 1.5); G.shake = Math.max(G.shake, 0.25); sayText('슈퍼 액션! 이번엔 누구에게?', 'ball'); break;
+    case 'drop2': Sound.sfx.ooh(0.45); bubble('이번엔 진짜!', 1.6); sayText('떨어집니다! 이번엔 진짜입니다', 'ball'); Sound.setIntensity(0); break;
+    case 'wobble': sayText('칸 경계에서 흔들흔들...', 'ball'); bubble('두근두근', 1.2); break;
     case 'settle': settle(); break;
   }
 }
@@ -887,15 +934,17 @@ function update(dt) {
   } else {
     G.t += dt;
     const s = sampleAt(G.t), prevA = G.ballA;
-    G.wheelA = s.th; G.ballA = s.ph; G.ballR = s.r; G.ballVis = !!s.vis;
+    G.wheelA = s.th; G.ballA = s.ph; G.ballR = s.r; G.ballH = s.h; G.ballVis = !!s.vis;
     while (G.ev < G.events.length && G.events[G.ev].t <= G.t) onEvent(G.events[G.ev++]);
     // the ball's rolling whir follows its speed on the track; inside the pockets only the clicks are heard
     const P = G.plan, i = Math.min(P.N - 2, Math.floor(G.t * 120)), bs = Math.abs(P.ph[i + 1] - P.ph[i]) * 120;
-    Sound.whirLevel(G.ballVis && G.t >= P.t0 && G.t < P.tLand ? clamp(bs / (1.35 * TAU), 0.3, 1) * 0.36 : 0, (bs / TAU) * 16);
-    if (G.ballVis && G.t >= P.t0 && G.t < P.tSettle) { G.trail.push([G.ballA, G.ballR]); if (G.trail.length > 10) G.trail.shift(); } else G.trail = [];
-    if (G.t > P.tDrop + 0.3 && G.ballR < R.cone) { const pk = pocketAt(G.ballA - G.wheelA), nm = G.players[pk.id].name; if (nm !== G.live) { G.live = nm; G.liveT = 0; } }
+    const onTrack = G.ballVis && ((G.t >= P.t0 && G.t < P.tL1) || (G.t >= P.tT && G.t < P.tL2));
+    Sound.whirLevel(onTrack ? clamp(bs / (1.6 * TAU), 0.3, 1) * 0.36 : 0, (bs / TAU) * 16);
+    if (G.ballVis && G.t >= P.t0 && G.t < P.tSettle) { G.trail.push([G.ballA, G.ballR, G.ballH || 0]); if (G.trail.length > 12) G.trail.shift(); } else G.trail = [];
+    if (((G.t > P.tD1 + 0.3 && G.t < P.tB) || G.t > P.tD2 + 0.3) && G.ballR < R.cone) { const pk = pocketAt(G.ballA - G.wheelA), nm = G.players[pk.id].name; if (nm !== G.live) { G.live = nm; G.liveT = 0; } }
     G.tension = G.pauses && G.pauses.some(([a, b]) => G.t >= a && G.t <= b) ? 1 : 0;
     if (G.winGlow > 0) G.winGlow = Math.min(1, G.winGlow + dt * 2);
+    if (G.boostT > 0) { G.boostT -= dt; for (let q = 0; q < 6; q++) { const an = rand(0, TAU), rx = WC.x + Math.cos(an) * R.rim, ry = WC.y + Math.sin(an) * R.rim; emit({ kind: 'fire', x: rx, y: ry, vx: -Math.sin(an) * 260 + Math.cos(an) * 80, vy: Math.cos(an) * 260 + Math.sin(an) * 80, drag: 2, life: rand(0.3, 0.6), size: rand(5, 11), color: Math.random() < 0.5 ? '#ff7a3d' : '#ffd24a' }); } }
     if (G.phase === 'spin' && G.champAt && G.t > G.champAt) { G.champAt = 0; beginChamp(); }
     if (G.phase === 'champ') { G.champ.t += dt; if (Math.random() < 0.3) confetti(2, LW / 2, 300); if (G.champ.t > 3.2 && !G.champ.res) { G.champ.res = 1; showResult(); } }
   }
@@ -906,13 +955,15 @@ function update(dt) {
   if (G.bubble) { G.bubble.t += dt; if (G.bubble.t > G.bubble.dur) G.bubble = null; }
   G.shake = Math.max(0, G.shake - dt * 1.6); G.flash = Math.max(0, G.flash - dt * 2.2);
   // camera: the whole wheel while the ball is on the track, then it closes in and follows the ball through the pockets
-  const P2 = G.plan, follow = (G.phase === 'spin' && P2 && G.ballVis && G.t > P2.tDrop - 0.2) || G.camHold > 0;
+  const P2 = G.plan, follow = (G.phase === 'spin' && P2 && G.ballVis && ((G.t > P2.tD1 - 0.2 && G.t < P2.tK + 0.35) || G.t > P2.tD2 - 0.2)) || G.camHold > 0;
   if (G.camHold > 0) G.camHold -= dt;
   let zT = 1, fx = WC.x, fy = WC.y;
   if (follow) { const [bx, by] = ballXY(); zT = G.winGlow > 0 ? 1.95 : G.tension ? 1.9 : 1.6; fx = lerp(WC.x, bx, 0.82); fy = lerp(WC.y, by, 0.82); }
   if (REDUCED) zT = Math.min(zT, 1.2);
   const kz = 1 - Math.exp(-dt * (follow ? 3.2 : 2.4)); G.zoom += (zT - G.zoom) * kz; G.cfx = lerp(G.cfx || WC.x, fx, kz); G.cfy = lerp(G.cfy || WC.y, fy, kz);
   G.vig = lerp(G.vig || 0, G.tension ? 1 : 0, 1 - Math.exp(-dt * 4)); G.beat = Math.max(0, (G.beat || 0) - dt * 3);
+  if (G.banner) { G.banner.t += dt; if (G.banner.t > G.banner.dur) G.banner = null; }
+  if (G.zap) { G.zap.t += dt; if (G.zap.t > G.zap.dur) G.zap = null; }
 }
 
 /* ---------- drawing ---------- */
@@ -1007,7 +1058,9 @@ function drawWheel(c) {
   c.drawImage(STATIC, WC.x - sz / 2, WC.y - sz / 2, sz, sz);
   c.save(); c.translate(WC.x, WC.y); c.rotate(G.wheelA);
   const rz = ROTOR.width / (V.s * DPR); c.drawImage(ROTOR, -rz / 2, -rz / 2, rz, rz);
-  if (G.phase === 'spin' && G.winGlow === 0 && G.ballVis && G.plan && G.t > G.plan.tDrop + 0.4 && G.ballR < R.cone) {
+  const P = G.plan, wspd = P && G.phase === 'spin' ? (() => { const i = Math.min(P.N - 2, Math.floor(G.t * 120)); return (P.th[i + 1] - P.th[i]) * 120; })() : 0;
+  if (Math.abs(wspd) > 0.45 * TAU && !REDUCED) { c.globalAlpha = 0.3; for (let q = 1; q <= 2; q++) { c.save(); c.rotate(-wspd * q / 90); c.drawImage(ROTOR, -rz / 2, -rz / 2, rz, rz); c.restore(); } c.globalAlpha = 1; }
+  if (G.phase === 'spin' && G.winGlow === 0 && G.ballVis && G.plan && ((G.t > G.plan.tD1 + 0.4 && G.t < G.plan.tB) || G.t > G.plan.tD2 + 0.4) && G.ballR < R.cone) {
     const p = pocketAt(G.ballA - G.wheelA), pulse = 0.25 + 0.15 * Math.sin(G.time * 14) + 0.25 * (G.beat || 0);
     c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(255,255,255,${pulse})`;
     c.beginPath(); c.arc(0, 0, R.cone, p.a0, p.a1); c.arc(0, 0, R.pocketIn, p.a1, p.a0, true); c.closePath(); c.fill(); c.globalCompositeOperation = 'source-over';
@@ -1020,6 +1073,12 @@ function drawWheel(c) {
   }
   c.restore();
   drawNames(c);
+  if (P && G.phase === 'spin' && G.t > P.tT && G.t < P.tD2) {
+    c.save(); c.lineCap = 'round';
+    for (let q = 0; q < 22; q++) { const an = (q / 22) * TAU + G.time * 3.1 + Math.sin(q * 7.3) * 0.2, r0 = R.rim + 10 + (q % 3) * 6, len = 0.18 + 0.12 * Math.sin(q * 3.7 + G.time * 9);
+      c.strokeStyle = q % 2 ? 'rgba(255,170,60,.55)' : 'rgba(255,240,190,.45)'; c.lineWidth = 3 + (q % 3); c.beginPath(); c.arc(WC.x, WC.y, r0, -an, -an + len); c.stroke(); }
+    c.restore();
+  }
   // a fixed glass sheen over the rotor
   const sh = c.createLinearGradient(WC.x - R.cone, WC.y - R.cone, WC.x + R.cone, WC.y + R.cone); sh.addColorStop(0, 'rgba(255,255,255,.12)'); sh.addColorStop(0.45, 'rgba(255,255,255,0)'); sh.addColorStop(1, 'rgba(0,0,0,.18)');
   c.fillStyle = sh; c.beginPath(); c.arc(WC.x, WC.y, R.cone, 0, TAU); c.fill();
@@ -1034,16 +1093,18 @@ function drawBall(c) {
     ballAt(c, gx, gy - lift, BALL_R * sc, 0); return;
   }
   if (!G.ballVis) return;
-  // a comet tail along the ball's recent path
+  const fiery = G.t > P.tB && G.t < P.tD2;
   const tr = G.trail;
   for (let i = 1; i < tr.length; i++) {
-    const [a0, r0] = tr[i - 1], [a1, r1] = tr[i], q = i / tr.length;
-    c.strokeStyle = `rgba(255,248,220,${0.35 * q})`; c.lineWidth = BALL_R * 1.6 * q; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(WC.x + Math.cos(a0) * r0, WC.y + Math.sin(a0) * r0); c.lineTo(WC.x + Math.cos(a1) * r1, WC.y + Math.sin(a1) * r1); c.stroke();
+    const [a0, r0, h0] = tr[i - 1], [a1, r1, h1] = tr[i], q = i / tr.length;
+    c.strokeStyle = fiery ? `rgba(255,150,50,${0.55 * q})` : `rgba(255,248,220,${0.35 * q})`; c.lineWidth = BALL_R * (fiery ? 2.2 : 1.6) * q; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(WC.x + Math.cos(a0) * r0, WC.y + Math.sin(a0) * r0 - (h0 || 0) * 0.6); c.lineTo(WC.x + Math.cos(a1) * r1, WC.y + Math.sin(a1) * r1 - (h1 || 0) * 0.6); c.stroke();
   }
-  const [x, y] = ballXY(), lift = Math.max(0, G.ballR - R.ball) * (G.t > P.tLand ? 0.5 : 0);
-  c.fillStyle = 'rgba(0,0,0,.5)'; c.beginPath(); c.ellipse(x + 4 + lift * 0.3, y + 6 + lift * 0.4, BALL_R, BALL_R * 0.78, 0, 0, TAU); c.fill();
-  ballAt(c, x, y, BALL_R, G.winGlow);
+  // height: the ball rises toward the viewer, grows, and its shadow stays on the wheel
+  const [x, y] = ballXY(), h = G.ballH || 0, sc = 1 + h / 110;
+  c.fillStyle = `rgba(0,0,0,${0.5 * (1 - Math.min(0.7, h / 240))})`; c.beginPath(); c.ellipse(x + 4 + h * 0.08, y + 6 + h * 0.06, BALL_R * (1 + h / 300), BALL_R * 0.78 * (1 + h / 300), 0, 0, TAU); c.fill();
+  if (fiery) { const fg = c.createRadialGradient(x, y - h * 0.6, 2, x, y - h * 0.6, BALL_R * sc * 3); fg.addColorStop(0, 'rgba(255,170,60,.55)'); fg.addColorStop(1, 'rgba(255,120,40,0)'); c.fillStyle = fg; c.beginPath(); c.arc(x, y - h * 0.6, BALL_R * sc * 3, 0, TAU); c.fill(); }
+  ballAt(c, x, y - h * 0.6, BALL_R * sc, G.winGlow);
 }
 function ballAt(c, x, y, r, glow) {
   const halo = c.createRadialGradient(x, y, r * 0.6, x, y, r * 2.4); halo.addColorStop(0, `rgba(255,250,230,${0.35 + 0.4 * glow})`); halo.addColorStop(1, 'rgba(255,250,230,0)');
@@ -1066,6 +1127,7 @@ function drawDealerCam(c, im) {
   const vg = c.createRadialGradient(x + s / 2, y + s / 2, s * 0.3, x + s / 2, y + s / 2, s * 0.75); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.45)'); c.fillStyle = vg; c.fillRect(x, y, s, s);
   if (win > 0) { c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(255,210,74,${0.18 * win * (0.6 + 0.4 * Math.sin(t * 8))})`; c.fillRect(x, y, s, s); c.globalCompositeOperation = 'source-over'; }
   c.restore();
+  if (G.zap) { c.save(); c.shadowColor = '#c08bff'; c.shadowBlur = 40; c.lineWidth = 8; c.strokeStyle = '#c08bff'; rr(c, x, y, s, s, 24); c.stroke(); c.restore(); }
   c.lineWidth = 5; c.strokeStyle = win > 0 ? '#ffe9a0' : '#d9a441'; rr(c, x, y, s, s, 24); c.stroke();
   // LIVE badge
   c.save(); c.fillStyle = 'rgba(8,8,16,.72)'; rr(c, x + 16, y + 16, 92, 34, 17); c.fill();
@@ -1102,7 +1164,8 @@ function drawPanel(c) {
   const spinning = G.phase === 'spin' || G.phase === 'champ';
   if (spinning && G.live) {
     const settled = G.winGlow > 0, u = clamp(G.liveT / 0.18, 0, 1);
-    c.font = `700 18px ${FONT_NUM}`; c.fillStyle = settled ? '#ffd24a' : '#a9b0d6'; c.fillText(settled ? '당첨!' : '공이 들어간 칸', x + w / 2, y + 38);
+    const P = G.plan, stopped = P && G.t >= P.tS1 && G.t < P.tK, skill = P && G.t >= P.tK && G.t < P.tT;
+    c.font = `700 18px ${FONT_NUM}`; c.fillStyle = settled ? '#ffd24a' : skill ? '#c08bff' : stopped ? '#ffd24a' : '#a9b0d6'; c.fillText(settled ? '당첨!' : skill ? '딜러 스킬 발동!' : stopped ? '멈췄다?!' : '공이 들어간 칸', x + w / 2, y + 38);
     c.save(); c.translate(x + w / 2, y + 112); const sc = 0.8 + 0.2 * easeOut(u); c.scale(sc, sc);
     c.font = `${G.live.length > 6 ? 58 : 78}px ${FONT_DISPLAY}`; c.lineJoin = 'round'; c.lineWidth = 10; c.strokeStyle = '#1b1030'; c.strokeText(G.live, 0, 0);
     c.fillStyle = settled ? '#ffd24a' : '#ffffff'; c.fillText(G.live, 0, 0); c.restore();
@@ -1129,6 +1192,29 @@ function drawParticles(c) {
     c.lineWidth = f.size * 0.18; c.strokeStyle = '#1b1030'; c.strokeText(f.text, 0, 0); c.fillStyle = f.color; c.fillText(f.text, 0, 0); c.restore();
   }
 }
+function drawBanner(c) {
+  const b = G.banner; if (!b) return;
+  const u = b.t / b.dur, pop = u < 0.15 ? 0.4 + 0.6 * easeOut(u / 0.15) : 1, a = u > 0.8 ? (1 - u) / 0.2 : 1;
+  c.save(); c.globalAlpha = clamp(a, 0, 1); c.translate(WC.x, WC.y - 40); c.rotate(-0.08); c.scale(pop, pop);
+  c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(-520, -78, 1040, 150);
+  c.strokeStyle = b.col; c.lineWidth = 4; c.beginPath(); c.moveTo(-520, -78); c.lineTo(520, -78); c.moveTo(-520, 72); c.lineTo(520, 72); c.stroke();
+  c.font = `96px ${FONT_DISPLAY}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round'; c.lineWidth = 14; c.strokeStyle = '#1b0a00'; c.strokeText(b.text, 0, -12);
+  const g = c.createLinearGradient(0, -60, 0, 40); g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, b.col); g.addColorStop(1, '#8a3a00'); c.fillStyle = g; c.fillText(b.text, 0, -12);
+  if (b.sub) { c.font = `30px ${FONT_DISPLAY}`; c.lineWidth = 7; c.strokeText(b.sub, 0, 46); c.fillStyle = '#ffffff'; c.fillText(b.sub, 0, 46); }
+  c.restore();
+}
+function drawZap(c) {
+  const z = G.zap; if (!z || !G.ballVis) return;
+  const [bx, by] = ballXY(), sx = WC.x + (bx - (G.cfx || WC.x)) * G.zoom, sy = WC.y + (by - (G.cfy || WC.y)) * G.zoom, x0 = CAM.x + 40, y0 = CAM.y + 80;
+  c.save(); c.globalAlpha = 0.85 * (1 - z.t / z.dur); c.lineJoin = 'round';
+  for (let pass = 0; pass < 2; pass++) {
+    c.shadowColor = '#c08bff'; c.shadowBlur = pass ? 0 : 24; c.strokeStyle = pass ? '#ffffff' : '#b57bff'; c.lineWidth = pass ? 4 : 14; c.beginPath(); c.moveTo(x0, y0);
+    for (let q = 1; q < 12; q++) { const f = q / 12; c.lineTo(lerp(x0, sx, f) + rand(-22, 22), lerp(y0, sy, f) + rand(-22, 22)); }
+    c.lineTo(sx, sy); c.stroke();
+  }
+  const gl = c.createRadialGradient(sx, sy, 2, sx, sy, 70); gl.addColorStop(0, 'rgba(230,200,255,.9)'); gl.addColorStop(1, 'rgba(180,120,255,0)'); c.fillStyle = gl; c.beginPath(); c.arc(sx, sy, 70, 0, TAU); c.fill();
+  c.restore();
+}
 function drawChamp(c) {
   const ch = G.champ; if (!ch) return;
   const k = easeOut(clamp(ch.t / 0.5, 0, 1)), p = G.players[G.winner];
@@ -1150,7 +1236,7 @@ function render() {
   drawWheel(c); drawBall(c);
   c.restore();
   if (G.vig > 0.01) { const vx0 = -V.ox / V.s, vy0 = -V.oy / V.s, vw = W / V.s, vh = H / V.s, g = c.createRadialGradient(WC.x, WC.y, 200, WC.x, WC.y, 900); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, `rgba(0,0,8,${0.55 * G.vig + 0.12 * (G.beat || 0)})`); c.fillStyle = g; c.fillRect(vx0, vy0, vw, vh); }
-  drawDealer(c); drawPanel(c); drawBubble(c); drawParticles(c); drawChamp(c);
+  drawDealer(c); drawZap(c); drawPanel(c); drawBubble(c); drawParticles(c); drawBanner(c); drawChamp(c);
   if (G.flash > 0) { c.setTransform(DPR, 0, 0, DPR, 0, 0); c.fillStyle = `rgba(255,246,220,${G.flash * (REDUCED ? 0.15 : 0.5)})`; c.fillRect(0, 0, W, H); }
 }
 /* ---------- Lucky Roulette: interface ---------- */
@@ -1171,7 +1257,7 @@ function hudTick() {
   if (G.phase === 'idle' || !G.plan) return;
   $('hudProg').style.width = (clamp(G.t / G.plan.tSettle, 0, 1) * 100).toFixed(1) + '%';
   $('hudRound').textContent = G.phase === 'champ' || G.phase === 'done' ? 'WINNER' : 'ROULETTE';
-  $('hudChap').textContent = G.phase === 'spin' ? (G.t < G.plan.t0 ? '돌립니다' : G.t < G.plan.tDrop ? '공이 도는 중' : G.winGlow > 0 ? '당첨' : '공이 떨어집니다') : '';
+  const P = G.plan; $('hudChap').textContent = G.phase === 'spin' ? (G.t < P.t0 ? '돌립니다' : G.t < P.tD1 ? '공이 도는 중' : G.t < P.tS1 ? '공이 떨어집니다' : G.t < P.tK ? '멈췄다?!' : G.t < P.tT ? '딜러 스킬' : G.t < P.tD2 ? '슈퍼 액션' : G.winGlow > 0 ? '당첨' : '이번엔 진짜') : '';
 }
 
 /* ---------- settings ---------- */
@@ -1254,8 +1340,8 @@ function showResult() {
   $('seedInfo').textContent = `추첨 시드 ${G.seed}  |  ${G.players.length}명, 추첨권 합계 ${total}장  |  ${when.toLocaleString('ko-KR')}`;
   const sb = $('storyBox'); sb.innerHTML = '';
   const mine = G.pockets.filter((p) => p.id === G.winner).length;
-  const how = { S1: '한 칸 앞에서 멈칫했다가 굴러 들어갔습니다', S2: '지나쳤다가 거꾸로 튀어 돌아왔습니다', S3: '들어갔다 튀어나온 뒤 다시 돌아왔습니다' }[G.plan.scen] + (G.plan.wob ? '. 마지막엔 칸 경계에서 흔들리다 떨어졌습니다' : '');
-  const lines = [['wheel', `룰렛 ${G.pockets.length}칸 중 ${w.name}의 칸 ${mine}개`], ['ball', `공이 이름 칸 ${new Set(G.liveHist || []).size}곳을 거쳐 ${w.name}의 칸에서 ${how}`]];
+  const stopNm = G.fake ? G.players[G.fake.id].name : '';
+  const lines = [['wheel', `룰렛 ${G.pockets.length}칸 중 ${w.name}의 칸 ${mine}개`], ['ball', `공이 ${stopNm} 칸에 한 번 멈췄다가 딜러 스킬로 다시 돌아 ${w.name}의 칸에 들어갔습니다${G.plan.wob ? '. 마지막엔 칸 경계에서 흔들리다 떨어졌습니다' : ''}`]];
   lines.forEach(([type, text]) => { const row = document.createElement('div'), ic = document.createElement('span'); ic.className = 'si'; ic.style.setProperty('--tc', TYPE_COLOR[type]); ic.innerHTML = ICONS[type]; const tx = document.createElement('span'); tx.textContent = text; row.appendChild(ic); row.appendChild(tx); sb.appendChild(row); });
   const left = G.players.length - 1;
   $('btnNext').disabled = left < 2; $('btnNext').textContent = left < 2 ? '남은 인원이 부족합니다' : '당첨자 빼고 다시 돌리기';
