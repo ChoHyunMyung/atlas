@@ -1976,20 +1976,44 @@ function drawRacers(c, vx0, vx1) {
   }
 }
 
+/* every runner keeps a name tag from the gun to the finish. Leaders and runners in an event get the big
+   tag; the rest get a small one. Tags that would cover another tag step upward with a thin line back
+   to their runner, so a crowded pack stays readable. */
 function drawTags(c) {
-  const top = G.top5 || [], racing = G.phase === 'race' || G.phase === 'finish' || G.phase === 'done';
-  c.font = `700 13px ${FONT_BODY}`; c.textBaseline = 'middle'; c.textAlign = 'center';
+  const top = G.top5 || [];
+  if (!(G.phase === 'race' || G.phase === 'finish' || G.phase === 'done')) return;
+  const items = [];
   for (const r of G.racers) {
-    const ti = top.indexOf(r), show = racing ? (r.tagT > 0 || (ti >= 0 && ti < 3)) : r.id < 0;
-    if (!show) continue;
-    const o = runnerState(r), lift = o.vehicle === 'heli' ? 3.3 : o.vehicle === 'chute' ? 2.9 : 1.15;
+    const ti = top.indexOf(r), o = runnerState(r);
+    const lift = o.vehicle === 'heli' ? 3.3 : o.vehicle === 'chute' ? 2.9 : o.vehicle === 'dolphin' ? 1.75 : 1.15;
     const [sx, sy] = toScreen(r.wx + (o.dx || 0), r.wy + (o.dy || 0) - RS * r.sc * lift - 6);
-    if (sx < L.board || sx > W || sy < 60 || sy > L.bot) continue;
-    const label = (ti >= 0 && ti < 3 ? ti + 1 + '위 ' : '') + r.name, w = c.measureText(label).width + 16;
-    c.globalAlpha = r.tagT > 0 && r.tagT < 50 ? Math.min(1, r.tagT * 2) : 0.94;
-    c.fillStyle = 'rgba(8,12,32,.86)'; rr(c, sx - w / 2, sy - 11, w, 22, 11); c.fill();
-    c.strokeStyle = ti === 0 ? '#ffc83d' : r.col.base; c.lineWidth = 1.6; c.stroke();
-    c.fillStyle = '#fff'; c.fillText(label, sx, sy + 0.5);
+    if (sx < L.board + 10 || sx > W - 10 || sy < 64 || sy > L.bot) continue;
+    const rank = ti >= 0 && ti < 3 ? ti : -1, hot = r.tagT > 0 && r.tagT < 50;
+    items.push({ r, sx, sy, rank, big: rank >= 0 || hot || r.place > 0, pri: rank >= 0 ? rank : r.place > 0 ? 3 + r.place / 100 : hot ? 4 : 5 + r.pos / 1000 });
+  }
+  items.sort((a, b) => a.pri - b.pri);
+  const placed = [];
+  for (const it of items) {
+    c.font = it.big ? `700 13px ${FONT_BODY}` : `700 11.5px ${FONT_BODY}`;
+    it.label = (it.rank >= 0 ? it.rank + 1 + '위 ' : '') + it.r.name;
+    it.w = c.measureText(it.label).width + (it.big ? 16 : 12); it.h = it.big ? 22 : 18;
+    it.y = it.sy; it.ok = false;
+    for (let k = 0; k < 7; k++) {
+      const yy = it.sy - k * (it.h + 2);
+      if (yy < 60) break;
+      if (!placed.some((p) => Math.abs(p.x - it.sx) < (p.w + it.w) / 2 + 2 && Math.abs(p.y - yy) < (p.h + it.h) / 2 + 1)) { it.y = yy; it.ok = true; break; }
+    }
+    placed.push({ x: it.sx, y: it.y, w: it.w, h: it.h });
+  }
+  c.textBaseline = 'middle'; c.textAlign = 'center';
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i], r = it.r, { sx, y, w, h } = it;
+    c.globalAlpha = it.ok ? (it.big ? 0.96 : 0.9) : 0.55;
+    if (y < it.sy - 1) { c.strokeStyle = r.col.base; c.lineWidth = 1.2; c.beginPath(); c.moveTo(sx, y + h / 2); c.lineTo(sx, it.sy + 6); c.stroke(); }
+    c.fillStyle = 'rgba(8,12,32,.86)'; rr(c, sx - w / 2, y - h / 2, w, h, h / 2); c.fill();
+    c.strokeStyle = it.rank === 0 ? '#ffc83d' : r.col.base; c.lineWidth = it.big ? 1.6 : 1.3; c.stroke();
+    c.font = it.big ? `700 13px ${FONT_BODY}` : `700 11.5px ${FONT_BODY}`;
+    c.fillStyle = '#fff'; c.fillText(it.label, sx, y + 0.5);
   }
   c.globalAlpha = 1; c.textAlign = 'left';
 }
