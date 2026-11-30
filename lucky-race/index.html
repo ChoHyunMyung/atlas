@@ -3128,6 +3128,15 @@ function showTrack(name, dur) {
   $('trackName').textContent = name ? (dur ? `${name} (${fmtDur(dur)})` : name) : '기본 음악 (자체 제작 록 비트)';
   $('offsetWrap').hidden = !name; $('fOffset').value = String(S.musicOffset || 0);
 }
+/* a private copy can carry a default music file (BGM_DEFAULT); the public build has none */
+function useDefaultBgm() {
+  if (TRACK || typeof BGM_DEFAULT === 'undefined') return;
+  try {
+    const src = BGM_DEFAULT.src, bin = atob(src.slice(src.indexOf(',') + 1)), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    TRACK = { name: BGM_DEFAULT.name, raw: u8.buffer }; showTrack(BGM_DEFAULT.name, BGM_DEFAULT.dur);
+  } catch (e) {}
+}
 function stopPreview() { if (previewOn) { previewOn = false; Sound.musicStop(0.3); $('btnTrackPlay').textContent = '미리 듣기'; } }
 
 /* ---------- HUD ---------- */
@@ -3263,7 +3272,7 @@ function frame(now) {
 }
 function boot() {
   G.settings = S;
-  IDB.get('track').then((v) => { if (v && v.buf && !TRACK) { TRACK = { name: v.name, raw: v.buf }; showTrack(v.name); } });
+  IDB.get('track').then((v) => { if (v && v.buf && !TRACK) { TRACK = { name: v.name, raw: v.buf }; showTrack(v.name); } else useDefaultBgm(); }).catch(useDefaultBgm);
   try { $('hero').style.backgroundImage = `url("${ART_SRC.keyart}")`; $('trophyImg').src = ART_SRC.trophy; $('trophyImg').hidden = false; } catch (e) {}
   fillForm(); bind();
   refreshRoster(true);
