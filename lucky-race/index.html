@@ -3134,7 +3134,10 @@ function useDefaultBgm() {
   try {
     const src = BGM_DEFAULT.src, bin = atob(src.slice(src.indexOf(',') + 1)), u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-    TRACK = { name: BGM_DEFAULT.name, raw: u8.buffer }; showTrack(BGM_DEFAULT.name, BGM_DEFAULT.dur);
+    TRACK = { name: BGM_DEFAULT.name, raw: u8.buffer };
+    // the copy's suggested start point applies once; after that the viewer's own choice is kept
+    if (BGM_DEFAULT.offset != null && S.bgmKey !== BGM_DEFAULT.key) { S.musicOffset = BGM_DEFAULT.offset; S.bgmKey = BGM_DEFAULT.key; saveSettings(); }
+    showTrack(BGM_DEFAULT.name, BGM_DEFAULT.dur);
   } catch (e) {}
 }
 function stopPreview() { if (previewOn) { previewOn = false; Sound.musicStop(0.3); $('btnTrackPlay').textContent = '미리 듣기'; } }
