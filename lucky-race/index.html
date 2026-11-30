@@ -1150,7 +1150,7 @@ const sniperMuzzle = () => { const p = sniperPos(); return { x: p.x - 71, y: p.y
 
 /* a private copy can hang a named wheel inside the loop (COASTER_WHEEL); it turns slowly and spins up
    while runners ride the loop */
-const WHEEL = { ang: 0, spd: 0.5, t: 0, img: null };
+const WHEEL = { ang: 0, spd: 0.5, t: 0, img: null, kick: 0 };
 /* COASTER_WHEEL.img: a picture of the wheel; hub = [x, y, r] of its centre badge as fractions of the picture */
 function wheelImage() {
   if (WHEEL.img === null) { WHEEL.img = false; if (COASTER_WHEEL.img) { const im = new Image(); im.src = COASTER_WHEEL.img; WHEEL.img = im; } }
@@ -1160,7 +1160,8 @@ function drawCoasterWheel(c, x, y) {
   const cfg = COASTER_WHEEL, parts = cfg.parts || [], n = parts.length, R = 165;
   const riding = G.racers.some((r) => r.mode === 'coaster' && !r.finished);
   const dt = Math.min(0.1, Math.max(0, G.time - WHEEL.t)); WHEEL.t = G.time;
-  WHEEL.spd += ((riding ? 2.8 : 0.5) - WHEEL.spd) * (1 - Math.exp(-dt * 1.6)); WHEEL.ang += WHEEL.spd * dt;
+  if (WHEEL.kick > 0) WHEEL.kick -= dt;
+  WHEEL.spd += ((WHEEL.kick > 0 ? 7 : riding ? 2.8 : 0.5) - WHEEL.spd) * (1 - Math.exp(-dt * (WHEEL.kick > 0 ? 4 : 1.6))); WHEEL.ang += WHEEL.spd * dt;
   const pic = wheelImage();
   c.save(); c.translate(x, y);
   c.strokeStyle = '#59607a'; c.lineWidth = 6; c.beginPath(); c.moveTo(0, 0); c.lineTo(-R * 0.75, LOOP.R - 8); c.moveTo(0, 0); c.lineTo(R * 0.75, LOOP.R - 8); c.stroke();
@@ -2111,6 +2112,7 @@ function render() {
   c.fillStyle = L.vig; c.fillRect(0, 0, W, H);
   drawSpeedLines(c);
   drawStageBanner(c);
+  if (G.bonusCard) drawBonusCard(c);
   drawMinimap(c);
   if (G.closeup) drawCloseup(c);
   if (G.slow > 0.01) drawPhotoFinish(c);
@@ -2144,6 +2146,46 @@ function drawSpeedLines(c) {
     c.stroke();
   }
   c.restore();
+}
+/* the Success Wheel bonus caption: a green tag, a big gold title popping in letter by letter, and a sub line */
+function drawBonusCard(c) {
+  const b = G.bonusCard, t = b.t;
+  if (t > 3.2) { G.bonusCard = null; return; }
+  const out = t > 2.6 ? clamp((t - 2.6) / 0.6, 0, 1) : 0, cx = L.cx, y0 = Math.max(170, L.cy - 150);
+  c.save(); c.globalAlpha = 1 - out;
+  // light rays behind the title
+  c.save(); c.translate(cx, y0 + 40); c.rotate(G.time * 0.6); c.globalCompositeOperation = 'lighter';
+  for (let k = 0; k < 12; k++) { c.rotate(TAU / 12); c.fillStyle = `rgba(255,210,90,${0.07 * (1 - out)})`; c.beginPath(); c.moveTo(0, 0); c.lineTo(-40, -420); c.lineTo(40, -420); c.closePath(); c.fill(); }
+  c.restore();
+  // tag
+  const tk = clamp(t / 0.25, 0, 1);
+  c.font = `${Math.round(clamp(W * 0.018, 18, 30))}px ${FONT_DISPLAY}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+  const tw = c.measureText(b.tag).width + 40;
+  c.save(); c.translate(cx, y0 - 30); c.scale(0.6 + 0.4 * easeOut(tk), 0.6 + 0.4 * easeOut(tk)); c.globalAlpha *= tk;
+  c.fillStyle = '#1f7a3a'; rr(c, -tw / 2, -22, tw, 44, 22); c.fill(); c.strokeStyle = '#ffe08a'; c.lineWidth = 3; c.stroke();
+  c.fillStyle = '#ffffff'; c.fillText(b.tag, 0, 1); c.restore();
+  // big title, letter by letter
+  const size = Math.round(clamp(W * 0.052, 38, 84)), chars = [...b.title];
+  c.font = `${size}px ${FONT_DISPLAY}`; c.lineJoin = 'round';
+  const ws = chars.map((ch) => c.measureText(ch).width), total = ws.reduce((p, q) => p + q, 0);
+  const g = c.createLinearGradient(0, y0 + 40 - size / 2, 0, y0 + 40 + size / 2); g.addColorStop(0, '#fff6c8'); g.addColorStop(0.5, '#ffd24a'); g.addColorStop(1, '#e59a12');
+  let x = cx - total / 2;
+  chars.forEach((ch, i) => {
+    const w = ws[i], ti = t - 0.2 - i * 0.035; x += w;
+    if (ti <= 0 || ch === ' ') return;
+    const k = Math.min(1, ti / 0.22), sc = 1 + (1 - easeOut(k)) * 2.2, hop = Math.sin(G.time * 9 + i * 0.6) * 4;
+    c.save(); c.translate(x - w / 2, y0 + 40 + hop); c.rotate(Math.sin(i * 1.9 + G.time * 5) * 0.05); c.scale(sc, sc); c.transform(1, 0, -0.14, 1, 0, 0);
+    c.lineWidth = 9; c.strokeStyle = 'rgba(40,10,20,.92)'; c.strokeText(ch, 0, 0);
+    c.fillStyle = g; c.fillText(ch, 0, 0); c.restore();
+  });
+  // sub line
+  const sk = clamp((t - 0.7) / 0.3, 0, 1);
+  if (sk > 0) {
+    c.globalAlpha = (1 - out) * sk; c.font = `${Math.round(clamp(W * 0.02, 18, 32))}px ${FONT_DISPLAY}`;
+    const sub = b.n ? `${b.sub} 후미 ${b.n}명 출발!` : b.sub;
+    c.lineWidth = 6; c.strokeStyle = 'rgba(6,8,24,.9)'; c.strokeText(sub, cx, y0 + 40 + size * 0.85); c.fillStyle = '#ffffff'; c.fillText(sub, cx, y0 + 40 + size * 0.85);
+  }
+  c.restore(); c.textAlign = 'left';
 }
 function drawStageBanner(c) {
   const cc = G.chapCard; if (!cc || cc.t < 0) return;
@@ -2234,9 +2276,9 @@ function resetRace() {
   P.length = 0; G.items = []; G.hz = []; G.decals = []; G.ft = [];
   G.finishCount = 0; G.t = 0; G.ts = 1; G.tsT = 1; G.slow = 0; G.flash = 0; G.dark = 0; G.shake = 0;
   G.flags = {}; G.leaderId = -1; G.lastLeadMsg = -9; G.lead = 0; G.finishWait = 0;
-  G.chapter = -1; G.chapCard = null; G.chapSub = ''; G.nextSnipe = 0; G.nextGift = 4; G.punch = null; G.posTimer = 0; G.snaps = []; G.stats = {}; G.beats = []; G.narr = [];
+  G.chapter = -1; G.chapCard = null; G.bonusCard = null; G.chapSub = ''; G.nextSnipe = 0; G.nextGift = 4; G.punch = null; G.posTimer = 0; G.snaps = []; G.stats = {}; G.beats = []; G.narr = [];
   CRATES.forEach((c) => { c.alive = true; c.respawn = 0; }); TANKS.forEach((t) => { t.flash = 0; t.recoil = 0; });
-  for (const r of G.racers) Object.assign(r, { a: 0, loopYell: false, P: 0, debt: 0, fx: null, v: 0, finished: false, place: 0, finishT: 0, tagT: 0, lastHit: -9, pos: r.id + 1, bestPos: 99, worstPos: 0, leadT: 0, mud: 0, buffT: 0, wet: 0 });
+  for (const r of G.racers) Object.assign(r, { a: 0, loopYell: false, P: 0, debt: 0, fx: null, v: 0, finished: false, place: 0, finishT: 0, tagT: 0, lastHit: -9, pos: r.id + 1, bestPos: 99, worstPos: 0, leadT: 0, mud: 0, buffT: 0, wet: 0, lift: null, wheelT: 0 });
 }
 
 /* ---------- events ---------- */
@@ -2398,6 +2440,29 @@ function waterSplash(x, y, n, up) {
 function playDive(r, v) {
   if (Sound.hasSample('dive')) Sound.play('dive', { vol: v || 0.5, rate: rand(0.86, 1.14), group: 'dive', gap: 0.1, pan: panOf(r) }); else Sound.sfx.splash();
 }
+/* the Success Wheel spins up: every runner in the back half gets a catch-up chance toward the front pack */
+function wheelBonus() {
+  G.flags.wheelBonus = true;
+  const t = G.t, list = G.racers.filter((r) => !r.finished).sort((a, b) => b.a - a.a), n = list.length;
+  if (n < 2) return;
+  const front = list[Math.min(n - 1, Math.floor(n * 0.2))].a, back = list.slice(Math.ceil(n / 2));
+  const F = clamp(G.D * 0.28, 6, 25), rise = 1.6, hold = 1.2, boosted = [];
+  back.forEach((r, k) => {
+    const t1 = t + rise + hold, Fr = Math.min(F, 0.95 * r.T - t1);
+    if (Fr < 2) return;
+    const dmax = (0.6 * Fr) / (1.5 * r.T), d = Math.min(dmax, Math.max(0, front - r.a - 0.003 * (k + 1)) * rand(0.88, 1));
+    if (d < 0.004) return;
+    r.lift = { t0: t, rise, t1, F: Fr, d }; r.wheelT = rise + hold; r.buffT = Math.max(r.buffT || 0, rise + hold); r.tagT = Math.max(r.tagT, 3);
+    if (r.mode === 'car' || r.mode === 'coaster') r.ride = 'car'; else if (r.mode === 'swim') r.ride = 'dolphin'; else r.ride = 'bike';
+    boosted.push(r);
+  });
+  const B = COASTER_WHEEL.bonus;
+  G.bonusCard = { t: 0, n: boosted.length, title: B.title, tag: B.tag, sub: B.sub };
+  G.flash = Math.max(G.flash, 0.3); WHEEL.kick = 2.6;
+  boosted.slice(0, 8).forEach((r) => floatText(r.wx, r.wy - RS * 1.6, '따라잡기!', '#ffe08a', 26));
+  Sound.sfx.bonus(); Sound.sfx.charge(); Sound.sfx.whoosh(); Sound.sfx.cheer(0.6); Sound.crowdLevel(0.3);
+  sayText(`${B.tag}! ${B.title} 후미 ${boosted.length}명 따라잡기 찬스`, 'bonus', true);
+}
 function mudSplash(x, y, n) {
   burst(n, () => { const a = rand(-Math.PI * 0.95, -Math.PI * 0.05), sp = rand(120, 380); return { kind: 'drop', x: x + rand(-14, 14), y: y + 4, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 950, life: rand(0.4, 0.8), size: rand(2.5, 5), color: Math.random() < 0.5 ? '#6b4423' : '#8a5a2e' }; });
 }
@@ -2446,6 +2511,10 @@ function raceUpdate(dt) {
       const pr = findTripPair();
       if (pr) { startLegTrip(pr[0], pr[1]); G.trips++; G.nextTrip = t + D * rand(0.25, 0.35); } else G.nextTrip = t + 0.5;
     }
+    if (typeof COASTER_WHEEL !== 'undefined' && COASTER_WHEEL.bonus && !G.flags.wheelBonus) {
+      const lead = G.racers.reduce((b, r) => (r.a > b.a ? r : b), G.racers[0]), q = stageInfo(lead);
+      if (q.i === SI.coaster && q.u >= 0.3) wheelBonus();
+    }
     if (evOn('snipe') && t >= G.nextSnipe) {
       const cand = G.racers.filter((r) => canTarget(r, 'snipe', false));
       if (cand.length) { G.nextSnipe = t + rand(1.4, 2.1) * G.gap; triggerEvent('snipe', weightedPick(cand, (o) => (o.pos <= 5 ? 4 : 1))); }
@@ -2462,7 +2531,7 @@ function raceUpdate(dt) {
       if (f.kb && f.t <= 0.25) { r.debt += f.kb * dt / 0.25; kb = true; }
       if (f.t >= f.dur) r.fx = null;
     } else {
-      const k = t > 0.8 * r.T ? 4.5 : 0.6;
+      const k = t > 0.8 * r.T ? 4.5 : r.wheelT > 0 ? 2.4 : 0.6;
       r.debt -= r.debt * (1 - Math.exp(-k * dt));
     }
     let a = P1 - r.debt;
@@ -2583,6 +2652,7 @@ function update(dtr) {
     const speedN = racing ? clamp(r.v * G.D, 0, 3) : 0.35;
     r.phase += dt * (6 + speedN * 9);
     if (r.tagT > 0 && r.tagT < 50) r.tagT -= dt;
+    if (r.wheelT > 0) { r.wheelT -= dt; if (racing && Math.random() < 0.5) emit({ kind: 'streak', x: r.wx - rand(30, 90), y: r.wy - RS * r.sc * rand(0.2, 1), vx: -500, life: 0.2, size: 2, len: RS * 1.4, color: '#ffe08a' }); }
     if (r.buffT > 0) { r.buffT -= dt; if (Math.random() < 0.5) emit({ kind: 'star', x: r.wx + rand(-24, 24), y: r.wy - RS * rand(0.2, 1.1), vx: rand(-40, 40), vy: rand(-80, -20), life: rand(0.4, 0.8), size: rand(3, 5), color: Math.random() < 0.5 ? '#ffd24a' : '#fff3b0' }); }
     if (racing && r.mode === 'coaster' && !r.finished && Math.random() < 0.35) emit({ kind: 'spark', x: r.wx, y: r.wy + 4, vx: rand(-120, 120), vy: rand(-60, 40), g: 400, life: 0.25, size: 1.6, color: '#ffe08a' });
     if (racing && r.pmode === 'freefall' && r.mode === 'chute') { emit({ kind: 'ring', x: r.wx, y: r.wy - RS * 2, size: 10, grow: 70, flat: 0.5, life: 0.4, color: '#ffffff' }); if (r.pos <= 3) Sound.sfx.pop(); }
@@ -2650,6 +2720,12 @@ function runnerState(r) {
   else if (mode === 'chute') { o.mood = 'hang'; o.run = 0.5; o.lean = Math.sin(G.time * 1.5 + r.dz * 6) * 0.1; o.vehicle = 'chute'; o.noShadow = true; }
   else if (r.stage === 0) { for (const hx of HURDLES) { const d = r.wx - hx; if (d > -48 && d < 48) { o.dy = -Math.sin(Math.PI * (d + 48) / 96) * s * 0.95; o.run = 0.25; o.lean = 0.25; } } }
   const f = r.fx;
+  if (r.wheelT > 0 && !f && !r.finished && mode !== 'coaster') {   // Success Wheel bonus ride
+    o.mood = 'boost'; o.noShadow = true;
+    if (mode === 'car') o.nitro = true;
+    else if (mode === 'swim') { o.vehicle = 'dolphin'; o.run = 0.3; o.lean = 0.05; o.dy = -s * 0.72 + Math.sin(G.time * 8 + r.id) * 2; }
+    else if (mode === 'run' || mode === 'mud' || mode === 'climb' || mode === 'wade') { o.vehicle = 'bike'; o.run = 1.4; o.lean = 0.12; o.dy = -s * 0.78; }
+  }
   if (f) {
     const k = clamp(f.t / f.dur, 0, 1);
     switch (f.kind) {
@@ -2685,7 +2761,7 @@ function runnerState(r) {
   if (mode === 'coaster' && !r.finished) {
     const p0 = pathAt(r.a), p1 = pathAt(Math.min(r.a + 0.0012, 0.9999));
     o.vehicle = 'coaster'; o.ang = Math.atan2(p1.y - p0.y, p1.x - p0.x); o.noShadow = true; o.run = 0; o.dy = 0; o.spin = 0; o.lean = 0; o.sx = 1;
-    o.mood = f && (f.kind === 'turbo' || f.kind === 'boost') ? 'boost' : 'win'; o.nitro = !!(f && (f.kind === 'turbo' || f.kind === 'boost'));
+    o.mood = (f && (f.kind === 'turbo' || f.kind === 'boost')) || r.wheelT > 0 ? 'boost' : 'win'; o.nitro = !!(f && (f.kind === 'turbo' || f.kind === 'boost')) || r.wheelT > 0;
   }
   if (r.finished) {
     o.vehicle = null; o.flip = false; o.noShadow = false;
@@ -2726,8 +2802,16 @@ function enterStage(i) {
 
 /* plan: where each runner should be at time t. Finish times follow the drawn order;
    story bumps add mid-race lead runs and slumps that fade out before the final straight. */
+/* Success Wheel bonus: a runner at the back is lifted toward the front pack, then the lift fades out slowly
+   (never faster than 60% of the runner's own pace) well before the runner could reach the finish, so the
+   drawn order is untouched */
+function liftAt(r, t) {
+  const L = r.lift; if (!L || t <= L.t0) return 0;
+  const up = smooth((t - L.t0) / L.rise), dn = t < L.t1 ? 0 : smooth((t - L.t1) / L.F);
+  return L.d * up * (1 - dn);
+}
 function plan(r, t) {
-  const base = gfun(t) / r.gT, e = envelope(t);
+  const base = gfun(t) / r.gT + liftAt(r, t), e = envelope(t);
   if (!e) return base;
   let w = r.wA * (Math.sin(r.w1 * t + r.p1) + 0.25 * Math.sin(r.w2 * t + r.p2)) / 1.25;
   for (const b of r.bumps) { const x = (t - b.c) / b.s; w += b.a * Math.exp(-0.5 * x * x); }
@@ -2847,6 +2931,7 @@ function storyTick(dt, leader) {
 function weatherTick(dt) {
   if (G.phase !== 'race' && G.phase !== 'finish') return;
   if (G.chapCard) { G.chapCard.t += dt; if (G.chapCard.t > 1.75) G.chapCard = null; }
+  if (G.bonusCard) G.bonusCard.t += dt;
   const key = G.chapter >= 0 ? STAGES[G.chapter].key : '';
   if (key === 'mud' || key === 'climb') {
     G.darkT = Math.max(G.darkT, 0.2);
